@@ -21,3 +21,7 @@
 
 - Les logs sont partagés pour le support : la clé API de Jeedom et les identifiants NUT (`nutUsername`, `nutPassword`) n'y sont jamais écrits. `Nut_free::maskSecrets()` (PHP) et `maskSecrets()` / `SecretMaskFilter` (`resources/nutfreed/jeedom/jeedom.py`, posé sur tout le log du démon) appliquent les mêmes règles : une nouvelle donnée sensible s'ajoute des deux côtés.
 - En mode SSH, les identifiants NUT passent à SSH Manager comme secrets (`Nut_free::nutAuthSSH()`, paramètre `secrets` de `sshmanager::executeCmds`) : la commande journalisée par SSH Manager garde les mots-clés `#nutuser#` et `#nutpassword#`.
+
+## JavaScript
+
+- Écouteurs posés sur un élément qui survit à la navigation (`document`, `document.body`, `window`, une fenêtre `jeeDialog`) : mécanisme du Core, avec une fonction nommée préfixée par l'identifiant du plugin, `document.body.unRegisterEvent('click', 'nutFreePageClick').registerEvent('click', function nutFreePageClick(event) { … })`. Le Core les retire au changement de page, et le retrait par nom évite les doublons quand le script est réexécuté. Jamais de garde `window._…Attached`, ni de fonction rangée sur `window`. Pont jQuery : espace de noms, `$('body').off('evt.nutFreeBridge').on('evt.nutFreeBridge', …)`.

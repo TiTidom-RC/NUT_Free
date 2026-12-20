@@ -152,14 +152,7 @@ try {
             if (empty($derivedFrom) || !isset($values[$derivedFrom])) continue;
             if (array_key_exists($cmd->getLogicalId(), $values)) continue; // déjà fourni par le daemon
 
-            $sourceValue = $values[$derivedFrom];
-            $result      = $sourceValue;
-
-            if ($cmd->getLogicalId() === 'ups_status_label') {
-                $result = Nut_free::translateUpsStatus($sourceValue);
-            } elseif ($cmd->getUnite() === 'min' && trim($sourceValue) !== '-1' && is_numeric($sourceValue)) {
-                $result = (string) round((float) $sourceValue / 60, 2);
-            }
+            $result = Nut_free::derivedValue($cmd->getLogicalId(), (string) $values[$derivedFrom]);
 
             $cmd->event($result);
             $updatedCount++;

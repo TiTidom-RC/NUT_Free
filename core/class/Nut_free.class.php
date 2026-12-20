@@ -402,13 +402,17 @@ class Nut_free extends eqLogic {
 		$this->syncPollingCron();
 
 		// Le démon ne surveille que les équipements actifs en mode NUT : ajout (première collecte), sinon retrait
-		// (équipement désactivé ou passé en mode SSH), seulement si le démon tourne
+		// (équipement désactivé ou passé en mode SSH). Démon arrêté : rien à envoyer, il reçoit les équipements à son
+		// démarrage (deamon_start)
+		if (self::deamon_info()['state'] !== 'ok') {
+			return;
+		}
 		if ($this->getIsEnable() && $this->getConfiguration('connexionMode', 'nut') === 'nut') {
 			self::sendToDaemon(array(
 				'action' => 'add_device',
 				'device' => self::buildDevicePayload($this),
 			));
-		} elseif (self::deamon_info()['state'] === 'ok') {
+		} else {
 			self::sendToDaemon(array(
 				'action'    => 'remove_device',
 				'eqLogicId' => $this->getId(),
@@ -562,12 +566,6 @@ class Nut_free extends eqLogic {
 			}
 		};
 
-		// Helper : calcule la valeur _min depuis une valeur en secondes
-		$toMin = static function(string $v): string {
-			if (trim($v) === '-1' || $v === '') return $v;
-			return (string) round((float) $v / 60, 2);
-		};
-
 		// --- info_vars : commandes info lecture seule ---
 		foreach ($payload['info_vars'] ?? [] as $entry) {
 			$logicalId = $entry['logicalId'];
@@ -576,7 +574,7 @@ class Nut_free extends eqLogic {
 			$makeInfo($logicalId, $entry['name'], $entry['subtype'] ?? 'string', $unit, $entry['nut_var'], $entry['icon'] ?? 'fas fa-circle', $rawVal);
 			if ($unit === 'sec') {
 				// Commande dérivée : pas de nutCmd propre, valeur calculée depuis $logicalId
-				$makeInfo($logicalId . '_min', $entry['name'] . ' (min)', 'numeric', 'min', '', $entry['icon'] ?? 'fas fa-clock', $toMin($rawVal), $logicalId);
+				$makeInfo($logicalId . '_min', $entry['name'] . ' (min)', 'numeric', 'min', '', $entry['icon'] ?? 'fas fa-clock', self::derivedValue($logicalId . '_min', (string) $rawVal), $logicalId);
 			}
 		}
 
@@ -589,7 +587,7 @@ class Nut_free extends eqLogic {
 			$makeInfo($logicalId, $entry['name'], $entry['subtype'] ?? 'string', $unit, $entry['nut_var'], $entry['icon'] ?? 'fas fa-sliders-h icon_blue', $rawVal);
 			if ($unit === 'sec') {
 				// Commande dérivée : pas de nutCmd propre, valeur calculée depuis $logicalId
-				$makeInfo($logicalId . '_min', $entry['name'] . ' (min)', 'numeric', 'min', '', 'fas fa-clock', $toMin($rawVal), $logicalId);
+				$makeInfo($logicalId . '_min', $entry['name'] . ' (min)', 'numeric', 'min', '', 'fas fa-clock', self::derivedValue($logicalId . '_min', (string) $rawVal), $logicalId);
 			}
 			// Action écriture
 			$setId    = $logicalId . '_set';
@@ -743,6 +741,22 @@ class Nut_free extends eqLogic {
 			$labels[] = $map[$flag] ?? $flag;
 		}
 		return implode(' / ', $labels) ?: $raw;
+	}
+
+	/**
+	 * Valeur d'une commande dérivée (configuration derivedFrom) à partir de la valeur de sa source, décidée par son
+	 * identifiant logique, que l'utilisateur ne peut pas modifier (contrairement au nom ou à l'unité) : statut traduit
+	 * pour ups_status_label, secondes converties en minutes pour une commande jumelle <source>_min (-1, valeur NUT
+	 * « non disponible », gardé tel quel), sinon la valeur de la source.
+	 */
+	public static function derivedValue(string $logicalId, string $source): string {
+		if ($logicalId === 'ups_status_label') {
+			return self::translateUpsStatus($source);
+		}
+		if (substr($logicalId, -4) === '_min' && trim($source) !== '-1' && is_numeric($source)) {
+			return (string) round((float) $source / 60, 2);
+		}
+		return $source;
 	}
 
 	public function toHtml($_version = 'dashboard') {
@@ -1228,14 +1242,7 @@ class Nut_free extends eqLogic {
             $derivedFrom = $cmd->getConfiguration('derivedFrom', '');
             if (!isset($logicalIdMap[$derivedFrom])) continue; // source non disponible ce cycle
 
-            $sourceValue = $logicalIdMap[$derivedFrom];
-            $result      = $sourceValue;
-
-            if ($cmd->getLogicalId() === 'ups_status_label') {
-                $result = Nut_free::translateUpsStatus($sourceValue);
-            } elseif ($cmd->getUnite() === 'min' && trim($sourceValue) !== '-1' && is_numeric($sourceValue)) {
-                $result = (string) round((float) $sourceValue / 60, 2);
-            }
+            $result = Nut_free::derivedValue($cmd->getLogicalId(), (string) $logicalIdMap[$derivedFrom]);
 
             log::add('Nut_free', 'debug', '[' . $equipment . '] ' . $cmd->getName() . ' : ' . $result . ' (dérivé de ' . $derivedFrom . ')');
             $cmd->event($result);
@@ -1444,6 +1451,18 @@ class Nut_freeCmd extends cmd {
         return $output !== '' ? $output : Nut_free::nutErrorOutput($result);
     }
 
+    /**
+     * Ordre d'une action en mode NUT envoyé au démon : une action non envoyée (démon arrêté) est une erreur, affichée
+     * dans l'interface ou le log du scénario, jamais une réussite silencieuse.
+     *
+     * @throws Exception démon injoignable
+     */
+    private static function sendToDaemonOrFail(array $params): void {
+        if (!Nut_free::sendToDaemon($params)) {
+            throw new Exception(__('Démon NUT Free arrêté : commande non envoyée', __FILE__));
+        }
+    }
+
     public function execute($_options = null) {
         if ($this->getType() !== 'action') {
             throw new Exception(__('Commande non implémentée actuellement', __FILE__));
@@ -1460,7 +1479,7 @@ class Nut_freeCmd extends cmd {
         if ($logicalId === 'refresh') {
             log::add('Nut_free', 'info', '[' . $equipment . '] Refresh demandé (mode=' . $connexionType . ')');
             if ($connexionType === 'nut') {
-                Nut_free::sendToDaemon(array(
+                self::sendToDaemonOrFail(array(
                     'action'    => 'query_now',
                     'eqLogicId' => $eqLogic->getId(),
                 ));
@@ -1477,7 +1496,7 @@ class Nut_freeCmd extends cmd {
             $value = $_options['message'] ?? '';
             log::add('Nut_free', 'info', '[' . $equipment . '] setrwvar : ' . $nutRwVar . ' = ' . $value);
             if ($connexionType === 'nut') {
-                Nut_free::sendToDaemon(array(
+                self::sendToDaemonOrFail(array(
                     'action'    => 'setrwvar',
                     'eqLogicId' => $eqLogic->getId(),
                     'nutRwVar'  => $nutRwVar,
@@ -1524,7 +1543,7 @@ class Nut_freeCmd extends cmd {
         try {
             if ($connexionType === 'nut') {
                 // Mode NUT : déléguer au daemon via PyNUT RunUPSCommand (résultat renvoyé en asynchrone via callback)
-                Nut_free::sendToDaemon(array(
+                self::sendToDaemonOrFail(array(
                     'action'     => 'instcmd',
                     'eqLogicId'  => $eqLogic->getId(),
                     'nutInstCmd' => $nutInstCmd,

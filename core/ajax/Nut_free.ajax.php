@@ -57,7 +57,12 @@ try {
                 'eqLogicId' => $eqLogicId,
             ));
             if (!$sent) {
-                throw new Exception(__('Impossible de contacter le démon (vérifiez qu\'il est démarré)', __FILE__));
+                // Demande non partie : le statut ne reste pas « en attente »
+                $message = __('Impossible de contacter le démon (vérifiez qu\'il est démarré)', __FILE__);
+                $eqLogic->setConfiguration('discover_status', 'error');
+                $eqLogic->setConfiguration('discover_error', $message);
+                $eqLogic->save();
+                throw new Exception($message);
             }
         } else {
             // Mode SSH : découverte synchrone directement en PHP

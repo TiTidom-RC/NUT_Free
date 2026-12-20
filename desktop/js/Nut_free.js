@@ -99,20 +99,6 @@ function addCmdToTable(_cmd) {
 }
 
 /**
- * Toggle affichage mot de passe (pattern SSH-Manager)
- */
-document.addEventListener('click', function(event) {
-  const toggleBtn = event.target.closest('a.bt_togglePass')
-  if (!toggleBtn) return
-  event.stopPropagation()
-  const input = toggleBtn.closest('.input-group').querySelector('input')
-  const icon = toggleBtn.querySelector('.fas')
-  input.type = input.type === 'password' ? 'text' : 'password'
-  icon.classList.toggle('fa-eye')
-  icon.classList.toggle('fa-eye-slash')
-})
-
-/**
  * Affichage conditionnel des sections NUT/SSH et UPS manuel
  */
 function updateConnexionModeDisplay(value) {
@@ -324,34 +310,43 @@ function toggleSSHButtons(eventOrValue) {
 window.addCmdToTable = addCmdToTable
 window.printEqLogic  = printEqLogic
 
-// Event delegation (un seul listener sur document.body, guard anti-doublon SPA)
-if (!window._nutFreeClickAttached) {
-  window._nutFreeClickAttached = true
-  document.body.addEventListener('click', (event) => {
-    const openTarget = event.target.closest('.pluginAction[data-action=openLocation]')
-    if (openTarget) {
-      const location = openTarget.getAttribute('data-location')
-      if (location) window.open(location, '_blank', null)
-    }
+// Délégation des clics sur document.body : fonction nommée, retirée puis reposée à chaque exécution du script, et
+// retirée par le Core au changement de page (registerEvent)
+document.body.unRegisterEvent('click', 'nutFreePageClick').registerEvent('click', function nutFreePageClick(event) {
+  // Affichage du mot de passe (bouton œil)
+  const toggleBtn = event.target.closest('a.bt_togglePass')
+  if (toggleBtn) {
+    const input = toggleBtn.closest('.input-group').querySelector('input')
+    const icon = toggleBtn.querySelector('.fas')
+    input.type = input.type === 'password' ? 'text' : 'password'
+    icon.classList.toggle('fa-eye')
+    icon.classList.toggle('fa-eye-slash')
+    return
+  }
 
-    if (event.target.closest('[data-action="createCommunityPost"]')) {
-      jeedom.plugin.createCommunityPost({
-        type: eqType,
-        error: function (error) {
-          jeedomUtils.showAlert({ message: error.message, level: 'danger' })
-        },
-        success: function (data) {
-          const link = document.createElement('a')
-          link.href = data.url
-          link.target = '_blank'
-          link.style.display = 'none'
-          document.body.appendChild(link)
-          link.click()
-          document.body.removeChild(link)
-        }
-      })
-    }
-  })
-}
+  const openTarget = event.target.closest('.pluginAction[data-action=openLocation]')
+  if (openTarget) {
+    const location = openTarget.getAttribute('data-location')
+    if (location) window.open(location, '_blank', null)
+  }
+
+  if (event.target.closest('[data-action="createCommunityPost"]')) {
+    jeedom.plugin.createCommunityPost({
+      type: eqType,
+      error: function (error) {
+        jeedomUtils.showAlert({ message: error.message, level: 'danger' })
+      },
+      success: function (data) {
+        const link = document.createElement('a')
+        link.href = data.url
+        link.target = '_blank'
+        link.style.display = 'none'
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+      }
+    })
+  }
+})
 
 })()

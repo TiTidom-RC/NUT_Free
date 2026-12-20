@@ -54,3 +54,12 @@ class message {
         NutFreeCoreFake::$messages[] = ['plugin' => $_type, 'message' => $_message];
     }
 }
+
+/**
+ * jeedom : seulement getApiKey (clé API d'un plugin), pour l'envoi d'un ordre au démon (Nut_free::sendToDaemon).
+ */
+class jeedom {
+    public static function getApiKey($_plugin = 'core') {
+        return 'CleApiDesTests0000';
+    }
+}
