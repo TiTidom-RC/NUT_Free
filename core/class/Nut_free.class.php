@@ -458,21 +458,14 @@ class Nut_free extends eqLogic {
 			'battery_runtime_min'  => array('name' => 'Autonomie Batterie (min)', 'unite' => 'min', 'derivedFrom' => 'battery_runtime',   'icon' => '<i class="fas fa-clock icon_green"></i>'),
 			// Virtuelle
 			'cmd_result'           => array('name' => 'Retour Commande',          'subtype' => 'string', 'isVisible' => 1,             'icon' => '<i class="fas fa-terminal icon_blue"></i>'),
-			// Interne mode SSH uniquement
-			'cnx_ssh'              => array('name' => 'Connexion SSH',            'subtype' => 'string', 'isVisible' => 0,             'icon' => '<i class="fas fa-network-wired icon_blue"></i>', 'sshOnly' => true),
+			// Communication avec l'onduleur (OK / KO), dans les deux modes : relevé SSH, ou démon en mode NUT
+			'cnx'                  => array('name' => 'Connexion',                'subtype' => 'string', 'isVisible' => 0,             'icon' => '<i class="fas fa-network-wired icon_blue"></i>'),
 		);
 
 		$targets = is_object($eqLogic) ? array($eqLogic) : eqLogic::byType('Nut_free');
 		foreach ($targets as $eq) {
-			$isEqSsh = ($eq->getConfiguration('connexionMode', 'nut') === 'ssh');
 			$order = 0;
 			foreach ($commandsConfig as $logicalId => $info) {
-				// Commandes réservées au mode SSH : pas créées en mode NUT. Pas supprimées non plus après un passage en mode NUT
-				// (la page de l'équipement et l'API enregistrent leurs commandes après postSave et la recréeraient) : le widget
-				// ignore leur valeur en mode NUT (toHtml)
-				if (isset($info['sshOnly']) && !$isEqSsh) {
-					continue;
-				}
 				$cmd   = $eq->getCmd(null, $logicalId);
 				$isNew = !is_object($cmd);
 				if ($isNew) {
@@ -772,7 +765,7 @@ class Nut_free extends eqLogic {
 			$rawValue = null;
 			if ($cmd->getType() === 'info') {
 				$rawValue = $cmd->execCmd();
-				// Valeur insérée dans une chaîne JS et un attribut HTML du template (#ups_status#, #cnx_ssh#…) : échappée
+				// Valeur insérée dans une chaîne JS et un attribut HTML du template (#ups_status#, #cnx#…) : échappée
 				$replace['#' . $logicalId . '#'] = htmlspecialchars((string) $rawValue, ENT_QUOTES);
 			}
 
@@ -818,11 +811,8 @@ class Nut_free extends eqLogic {
 			}
 		}
 
-		// Icône de connexion SSH : en mode SSH seulement. En mode NUT, la commande peut rester d'un ancien passage en mode
-		// SSH (voir createCmd), avec sa dernière valeur
-		if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
-			$replace['#cnx_ssh#'] = '';
-		}
+		// Mode de connexion, pour l'icône de la commande Connexion (#cnx#) : SSH ou NUT
+		$replace['#cnx_mode#'] = $this->getConfiguration('connexionMode', 'nut') === 'ssh' ? 'SSH' : 'NUT';
 
 		$replace['#cmds_html#'] = $cmdsHtml;
 		return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'Nut_free', 'Nut_free')));
@@ -1178,7 +1168,7 @@ class Nut_free extends eqLogic {
             $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] upsc erreur : ' . $e->getMessage());
-            $cnxCmd = $this->getCmd('info', 'cnx_ssh');
+            $cnxCmd = $this->getCmd('info', 'cnx');
             if (is_object($cnxCmd)) {
                 $cnxCmd->event('KO');
             }
@@ -1252,7 +1242,7 @@ class Nut_free extends eqLogic {
         }
 
         // Marquer la connexion SSH comme OK (toutes les passes terminées)
-        $cnxCmd = $this->getCmd('info', 'cnx_ssh');
+        $cnxCmd = $this->getCmd('info', 'cnx');
         if (is_object($cnxCmd)) {
             $cnxCmd->event('OK');
         }

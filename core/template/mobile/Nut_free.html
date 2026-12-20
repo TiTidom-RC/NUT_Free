@@ -96,7 +96,7 @@
 	<span class="nut-name-flex">
 		<span class="nut-name-left">
 			<span id="iconUPS_status#id#"></span>
-			<span id="iconSSH#id#"></span>
+			<span id="iconCnx#id#"></span>
 		</span>
 		<span class="nut-name-center">
 			<span class="widget-name">
@@ -149,18 +149,20 @@
 				}
 			}
 
-			const initIconSSH = () => {
+			const initIconCnx = () => {
 				try {
-					const iconSSH = widgetRoot.querySelector('#iconSSH#id#')
-					if (!iconSSH) return
+					const iconCnx = widgetRoot.querySelector('#iconCnx#id#')
+					if (!iconCnx) return
 
-					if ('#cnx_ssh#' === 'OK') {
-						iconSSH.innerHTML = '<i title="Connexion SSH OK" class="techno techno-tv tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
-					} else if ('#cnx_ssh#' === 'KO') {
-						iconSSH.innerHTML = '<i title="Connexion SSH KO" class="fa fa-times tooltips" style="font-size:1.1em;color:var(--al-danger-color, #FF0000);"></i>'
+					// Connexion à l'onduleur (mode SSH ou NUT) : icône propre au mode si elle fonctionne, croix sinon
+					const okIcon = '#cnx_mode#' === 'SSH' ? 'techno techno-tv' : 'fas fa-network-wired'
+					if ('#cnx#' === 'OK') {
+						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# OK" class="' + okIcon + ' tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
+					} else if ('#cnx#' === 'KO') {
+						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# KO" class="fa fa-times tooltips" style="font-size:1.1em;color:var(--al-danger-color, #FF0000);"></i>'
 					}
 				} catch (e) {
-					console.error('[NUT_Free] Error in initIconSSH:', e)
+					console.error('[NUT_Free] Error in initIconCnx:', e)
 				}
 			}
 
@@ -188,7 +190,7 @@
 
 			initRefreshButton()
 			initActionButtons()
-			initIconSSH()
+			initIconCnx()
 			initIconUPS()
 		})()
 	</script>

@@ -44,7 +44,7 @@ class Config:
     def __init__(self) -> None:
         # --- État d'exécution ---
         self.IS_ENDING: bool = False
-        self.heartbeatLastTime: int = int(time.time())
+        self.heartbeatLastTime: float = time.monotonic()  # horloge monotone (voir Loops.mainLoop)
 
         # --- Configuration (valorisée par les args CLI) ---
         self.pluginVersion: str = '0.0.0'
@@ -68,6 +68,7 @@ class Config:
         self.devicesLock: threading.Lock = threading.Lock()
         self.watcherStopEvents: dict[str, threading.Event] = {}  # dict[eqLogicId, Event]
         self.deviceLastStatus: dict[str, str] = {}               # dict[eqLogicId, ups.status]
+        self.connectionLock: threading.Lock = threading.Lock()   # état de la communication (NutDevice.connectionOk)
 
 
 class Comm:
