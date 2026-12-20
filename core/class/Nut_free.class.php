@@ -184,8 +184,8 @@ class Nut_free extends eqLogic {
 		if (!$plugin->isActive()) {
 			return __('Plugin SSH-Manager non activé : il est nécessaire au mode SSH', __FILE__);
 		}
-		// sshmanager_commandResult n'existe qu'à partir de SSH Manager 2.0 (chargée avec la classe sshmanager)
-		if (!class_exists('sshmanager') || !class_exists('sshmanager_commandResult')) {
+		// Version des méthodes publiques de SSH Manager (contrat), absente avant la 2.0
+		if (!class_exists('sshmanager') || !defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
 			return sprintf(__('SSH-Manager 2.0 minimum est nécessaire au mode SSH (version installée : %s)', __FILE__), config::byKey('pluginVersion', 'sshmanager', 'N/A'));
 		}
 		return null;
