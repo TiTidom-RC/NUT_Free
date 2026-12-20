@@ -467,14 +467,13 @@ class Nut_free extends eqLogic {
 			$isEqSsh = ($eq->getConfiguration('connexionMode', 'nut') === 'ssh');
 			$order = 0;
 			foreach ($commandsConfig as $logicalId => $info) {
-				$cmd   = $eq->getCmd(null, $logicalId);
-				// Commandes réservées au mode SSH : supprimées d'un équipement en mode NUT
+				// Commandes réservées au mode SSH : pas créées en mode NUT. Pas supprimées non plus après un passage en mode NUT
+				// (la page de l'équipement et l'API enregistrent leurs commandes après postSave et la recréeraient) : le widget
+				// ignore leur valeur en mode NUT (toHtml)
 				if (isset($info['sshOnly']) && !$isEqSsh) {
-					if (is_object($cmd)) {
-						$cmd->remove();
-					}
 					continue;
 				}
+				$cmd   = $eq->getCmd(null, $logicalId);
 				$isNew = !is_object($cmd);
 				if ($isNew) {
 					$cmd = new Nut_freeCmd();
@@ -817,6 +816,12 @@ class Nut_free extends eqLogic {
 				$cmdsHtml .= '<a class="nut-action-btn cursor" data-cmd_id="' . $cmdId . '" data-subtype="' . $cmd->getSubType() . '" title="' . $nameEnc . '"><i class="fas fa-play-circle icon_blue"></i></a>';
 				$cmdsHtml .= "\n\t\t" . '</div>' . "\n\n\t\t";
 			}
+		}
+
+		// Icône de connexion SSH : en mode SSH seulement. En mode NUT, la commande peut rester d'un ancien passage en mode
+		// SSH (voir createCmd), avec sa dernière valeur
+		if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
+			$replace['#cnx_ssh#'] = '';
 		}
 
 		$replace['#cmds_html#'] = $cmdsHtml;
