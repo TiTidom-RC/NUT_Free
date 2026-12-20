@@ -7,11 +7,11 @@
 			display: flex; justify-content: space-between; padding-left: 5px !important;
 		}
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.nut-name-left {
-			display: flex; flex: 0 1 auto; float: left; justify-content: flex-start; align-items: center;
+			display: flex; flex: 1 1 0; float: left; justify-content: flex-start; align-items: center;
 			box-sizing: border-box;
 		}
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.widget-name.nut-name-center {
-			display: flex; flex: 1 1 auto; justify-content: center; text-align: center;
+			display: flex; flex: 0 1 auto; min-width: 0; justify-content: center; text-align: center;
 			padding-left: 5px; padding-right: 5px; box-sizing: border-box;
 		}
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.widget-name.nut-name-center a {
@@ -23,7 +23,7 @@
 			overflow: auto;
 		}
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.nut-name-right {
-			display: flex; flex: 0 1 auto; float: right; justify-content: flex-end; align-items: center;
+			display: flex; flex: 1 1 0; float: right; justify-content: flex-end; align-items: center;
 			box-sizing: border-box;
 		}
 		div.eqLogic-widget[data-eqLogic_uid="#uid#"] div.nut-name-right .cmd.refresh {
@@ -130,7 +130,7 @@
 					if (!iconCnx) return
 
 					// Connexion à l'onduleur (mode SSH ou NUT) : icône propre au mode si elle fonctionne, croix sinon
-					const okIcon = '#cnx_mode#' === 'SSH' ? 'techno techno-tv' : 'fas fa-network-wired'
+					const okIcon = '#cnx_mode#' === 'SSH' ? 'fas fa-terminal' : 'fas fa-network-wired'
 					if ('#cnx#' === 'OK') {
 						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# OK" class="' + okIcon + ' tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
 					} else if ('#cnx#' === 'KO') {
