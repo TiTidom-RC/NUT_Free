@@ -170,6 +170,27 @@ class Nut_free extends eqLogic {
 		return $return;
 	}
 
+	/**
+	 * SSH Manager 2.0 installé et activé, nécessaire au mode SSH.
+	 *
+	 * @return string|null motif traduit s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
+	 */
+	public static function sshManagerMissing(): ?string {
+		try {
+			$plugin = plugin::byId('sshmanager');
+		} catch (\Throwable) {
+			return __('Plugin SSH-Manager introuvable : il est nécessaire au mode SSH', __FILE__);
+		}
+		if (!$plugin->isActive()) {
+			return __('Plugin SSH-Manager non activé : il est nécessaire au mode SSH', __FILE__);
+		}
+		// sshmanager_commandResult n'existe qu'à partir de SSH Manager 2.0 (chargée avec la classe sshmanager)
+		if (!class_exists('sshmanager') || !class_exists('sshmanager_commandResult')) {
+			return sprintf(__('SSH-Manager 2.0 minimum est nécessaire au mode SSH (version installée : %s)', __FILE__), config::byKey('pluginVersion', 'sshmanager', 'N/A'));
+		}
+		return null;
+	}
+
 	public static function getPythonDepFromRequirements() {
 		$pythonDepString = '';
 		$pythonDepNum = 0;
@@ -687,6 +708,80 @@ class Nut_free extends eqLogic {
 	}
 
     /**
+     * Lance une commande sur l'hôte SSH Manager et renvoie son résultat (sortie, sortie d'erreur, code de retour).
+     * Les erreurs de SSH Manager (configuration, connexion, authentification) sont levées, déjà journalisées par lui.
+     *
+     * @param string $sshHostId ID de l'hôte SSH Manager
+     * @param string $label     libellé de la commande, repris dans le log de SSH Manager
+     */
+    public function runSSH(string $sshHostId, string $label, string $command): sshmanager_commandResult {
+        return sshmanager::executeCmds((int) $sshHostId, [$label => $command])[$label];
+    }
+
+    /**
+     * Sortie (nettoyée) d'une commande qui s'est terminée avec le code 0.
+     *
+     * @throws Exception motif de l'échec (voir sshFailure)
+     */
+    public static function sshOutput(sshmanager_commandResult $result): string {
+        if (!$result->isSuccess()) {
+            throw new Exception(self::sshFailure($result));
+        }
+        return trim($result->output);
+    }
+
+    /**
+     * Motif lisible d'une commande qui ne s'est pas terminée avec le code 0 : état ou code de retour, puis sortie
+     * d'erreur, sans la ligne « Init SSL without certificate database » que certains clients NUT écrivent toujours.
+     */
+    public static function sshFailure(sshmanager_commandResult $result): string {
+        $reason = match ($result->status) {
+            sshmanager_commandStatus::TimedOut => __('délai dépassé', __FILE__),
+            sshmanager_commandStatus::ConnectionLost => __('connexion perdue', __FILE__),
+            sshmanager_commandStatus::Rejected => __('commande refusée par SSH Manager', __FILE__),
+            default => $result->exitStatus === null
+                ? __('terminée sans code de retour', __FILE__)
+                : __('code de retour', __FILE__) . ' ' . $result->exitStatus,
+        };
+        $stderr = self::nutErrorOutput($result);
+        return $stderr === '' ? $reason : $reason . ' : ' . $stderr;
+    }
+
+    /**
+     * Sortie d'erreur d'une commande NUT, sans la ligne « Init SSL without certificate database » (information des
+     * clients NUT, écrite même en cas de succès), sur une seule ligne.
+     */
+    public static function nutErrorOutput(sshmanager_commandResult $result): string {
+        $stderr = preg_replace('/^Init SSL.*$\R?/m', '', $result->errorOutput) ?? $result->errorOutput;
+        return trim(str_replace(["\r\n", "\n"], ' | ', trim($stderr)));
+    }
+
+    /**
+     * Liste facultative de la découverte (upsrw, upscmd -l) : sortie de la commande, ou vide si elle échoue. Un outil
+     * NUT absent du serveur (code 127 : un Synology n'installe que upsc) est un cas normal, écrit en info.
+     *
+     * @param string $what ce que la commande liste, pour le log
+     */
+    private function listNutSSH(string $sshHostId, string $label, string $command, string $what): string {
+        $equipment = $this->getName();
+        try {
+            $result = $this->runSSH($sshHostId, $label, $command);
+        } catch (\Throwable $e) {
+            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $label . ' erreur : ' . $e->getMessage());
+            return '';
+        }
+        if ($result->isSuccess()) {
+            return trim($result->output);
+        }
+        if ($result->status === sshmanager_commandStatus::Completed && $result->exitStatus === 127) {
+            log::add('Nut_free', 'info', '[' . $equipment . '] ' . $label . ' absent du serveur NUT : ' . $what . ' non disponibles');
+            return '';
+        }
+        log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $label . ' erreur : ' . self::sshFailure($result));
+        return '';
+    }
+
+    /**
      * Résout le nom de l'UPS via SSH.
      * - Mode manuel (upsAutoSelect='manual') : retourne le champ 'ups' configuré directement.
      * - Mode auto   (upsAutoSelect='auto')   : retourne le champ 'ups' enregistré par discoverSSH(),
@@ -716,7 +811,7 @@ class Nut_free extends eqLogic {
 
         // Auto-détection via SSH (cas : avant la première discovery)
         try {
-            $ups = trim((string) sshmanager::executeCmds($sshHostId, "upsc -l 2>&1 | grep -v '^Init SSL'"));
+            $ups = self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l'));
             log::add('Nut_free', 'debug', '[' . $equipment . '] UPS auto-détecté : ' . $ups);
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] Auto-détection UPS échouée : ' . $e->getMessage());
@@ -749,8 +844,8 @@ class Nut_free extends eqLogic {
 
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] Début discoverSSH ---');
 
-        if (!class_exists('sshmanager')) {
-            throw new \Exception(__('Plugin SSH-Manager introuvable - vérifiez les dépendances', __FILE__));
+        if (($missing = self::sshManagerMissing()) !== null) {
+            throw new \Exception($missing);
         }
         if (empty($sshHostId)) {
             throw new \Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
@@ -769,7 +864,7 @@ class Nut_free extends eqLogic {
         } else {
             // Mode auto : détection fraîche via SSH (ignore toute valeur en configuration)
             try {
-                $ups = trim((string) sshmanager::executeCmds($sshHostId, "upsc -l 2>&1 | grep -v '^Init SSL'"));
+                $ups = self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l'));
             } catch (\Throwable $e) {
                 throw new \Exception('[' . $equipment . '] ' . __('Auto-détection UPS échouée : ', __FILE__) . $e->getMessage());
             }
@@ -790,10 +885,7 @@ class Nut_free extends eqLogic {
 
         // --- 1. Toutes les variables via upsc (valeurs courantes) ---
         try {
-            $allVarsRaw = (string) sshmanager::executeCmds(
-                $sshHostId,
-                'upsc ' . escapeshellarg($ups) . " 2>&1 | grep -v '^Init SSL'"
-            );
+            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . escapeshellarg($ups)));
         } catch (\Throwable $e) {
             throw new \Exception('[' . $equipment . '] upsc erreur : ' . $e->getMessage());
         }
@@ -807,15 +899,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 2. Variables RW via upsrw (listing sans -s) ---
-        try {
-            $rwVarsRaw = (string) sshmanager::executeCmds(
-                $sshHostId,
-                'upsrw' . $authArgs . ' ' . escapeshellarg($ups) . " 2>&1 | grep -v '^Init SSL'"
-            );
-        } catch (\Throwable $e) {
-            log::add('Nut_free', 'warning', '[' . $equipment . '] upsrw listing erreur : ' . $e->getMessage());
-            $rwVarsRaw = '';
-        }
+        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . escapeshellarg($ups), 'variables modifiables');
 
         // Parsing upsrw : récupère les noms de vars entre [crochets]
         $rwKeys = [];
@@ -826,15 +910,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 3. Commandes instcmd via upscmd -l ---
-        try {
-            $instCmdsRaw = (string) sshmanager::executeCmds(
-                $sshHostId,
-                'upscmd -l' . $authArgs . ' ' . escapeshellarg($ups) . " 2>&1 | grep -v '^Init SSL'"
-            );
-        } catch (\Throwable $e) {
-            log::add('Nut_free', 'warning', '[' . $equipment . '] upscmd -l erreur : ' . $e->getMessage());
-            $instCmdsRaw = '';
-        }
+        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . escapeshellarg($ups), 'commandes de l\'onduleur');
 
         // Parsing upscmd -l : "cmdname - description" (ou juste "cmdname" selon version NUT)
         $instCmdsList = [];
@@ -931,8 +1007,8 @@ class Nut_free extends eqLogic {
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] Début collecte NUT via SSH ---');
 
         // --- Vérification SSH-Manager ---
-        if (!class_exists('sshmanager')) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] Plugin SSH-Manager introuvable - vérifiez les dépendances');
+        if (($missing = self::sshManagerMissing()) !== null) {
+            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $missing);
             return;
         }
         if (empty($sshHostId)) {
@@ -945,10 +1021,7 @@ class Nut_free extends eqLogic {
 
         // --- Collecte unique de toutes les variables NUT (1 seul appel SSH) ---
         try {
-            $allVarsRaw = (string) sshmanager::executeCmds(
-                $sshHostId,
-                'upsc ' . escapeshellarg($ups) . " 2>&1 | grep -v '^Init SSL'"
-            );
+            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . escapeshellarg($ups)));
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] upsc erreur : ' . $e->getMessage());
             $cnxCmd = $this->getCmd('info', 'cnx_ssh');
@@ -1185,6 +1258,18 @@ class Nut_freeCmd extends cmd {
     public static $_widgetPossibility = array('custom' => false);
 
 /*     * *********************Méthode d'instance************************* */
+
+    /**
+     * Texte du résultat d'une action NUT par SSH (upsrw -s, upscmd) : sa sortie, sinon sa sortie d'erreur (le « OK »
+     * de certains clients NUT y est écrit), sinon vide. Une action qui ne se termine pas avec le code 0 est une erreur.
+     *
+     * @throws Exception motif de l'échec (voir Nut_free::sshFailure)
+     */
+    private static function actionResult(sshmanager_commandResult $result): string {
+        $output = Nut_free::sshOutput($result);
+        return $output !== '' ? $output : Nut_free::nutErrorOutput($result);
+    }
+
     public function execute($_options = null) {
         if ($this->getType() !== 'action') {
             throw new Exception(__('Commande non implémentée actuellement', __FILE__));
@@ -1226,8 +1311,8 @@ class Nut_freeCmd extends cmd {
                 ));
             } else {
                 // Mode SSH : upsrw -s var=value [-u user -p pass] <ups>
-                if (!class_exists('sshmanager')) {
-                    throw new Exception(__('Plugin SSH-Manager introuvable - vérifiez les dépendances', __FILE__));
+                if (($missing = Nut_free::sshManagerMissing()) !== null) {
+                    throw new Exception($missing);
                 }
                 if (empty($sshHostId)) {
                     throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
@@ -1239,8 +1324,8 @@ class Nut_freeCmd extends cmd {
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $sshCmd = 'upsrw -s ' . escapeshellarg($nutRwVar . '=' . $value) . $authArgs . ' ' . escapeshellarg($resolvedUps) . ' 2>&1';
-                $result  = trim((string) sshmanager::executeCmds($sshHostId, $sshCmd));
+                $sshCmd = 'upsrw -s ' . escapeshellarg($nutRwVar . '=' . $value) . $authArgs . ' ' . escapeshellarg($resolvedUps);
+                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upsrw-set', $sshCmd));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat setrwvar ' . $nutRwVar . '=' . $value . ' : ' . $result);
                 // Mise à jour immédiate : commande info correspondante + cmd_result
                 $mappedId = str_replace('.', '_', $nutRwVar);
@@ -1274,8 +1359,8 @@ class Nut_freeCmd extends cmd {
                 ));
             } else {
                 // Mode SSH : exécuter upscmd sur le serveur distant
-                if (!class_exists('sshmanager')) {
-                    throw new Exception(__('Plugin SSH-Manager introuvable - vérifiez les dépendances', __FILE__));
+                if (($missing = Nut_free::sshManagerMissing()) !== null) {
+                    throw new Exception($missing);
                 }
                 if (empty($sshHostId)) {
                     throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
@@ -1287,8 +1372,8 @@ class Nut_freeCmd extends cmd {
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $cmd    = 'upscmd' . $authArgs . ' ' . escapeshellarg($resolvedUps) . ' ' . escapeshellarg($nutInstCmd) . ' 2>&1';
-                $result = trim((string) sshmanager::executeCmds($sshHostId, $cmd));
+                $cmd    = 'upscmd' . $authArgs . ' ' . escapeshellarg($resolvedUps) . ' ' . escapeshellarg($nutInstCmd);
+                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upscmd', $cmd));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat instcmd ' . $nutInstCmd . ' : ' . $result);
                 $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
                 if (is_object($cmdResult)) {

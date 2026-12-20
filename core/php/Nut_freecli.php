@@ -44,35 +44,45 @@ switch ($argv[1]) {
             } else {
                 log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin actif');
             }
+            // Installé mais trop ancien : pas de mise à jour automatique, l'utilisateur choisit sa branche
+            $_missing = Nut_free::sshManagerMissing();
+            if ($_missing !== null) {
+                log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_missing);
+            }
         } catch (Exception $e) {
             log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $e->getMessage());
             log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Lancement de l\'installation');
 
-            // Installation de SSH-Manager depuis la même source que NUT Free
+            // Installation de SSH-Manager depuis la même source et la même branche que NUT Free, seulement pour une
+            // version publiée (Market stable ou beta, GitHub master ou beta) : pour une autre branche GitHub, la bonne
+            // branche de SSH-Manager n'est pas connue, l'utilisateur l'installe lui-même.
             $_pluginSource    = update::byLogicalId('Nut_free');
+            $_sourceType      = $_pluginSource->getSource();
+            $_sourceVersion   = $_pluginSource->getConfiguration('version', 'stable');
+            $_publishedBranches = ($_sourceType == 'github') ? ['master', 'beta'] : ['stable', 'beta'];
+            if (!in_array($_sourceVersion, $_publishedBranches, true)) {
+                $_notInstalled = 'SSH-Manager n\'est pas installé : NUT Free est installé depuis la branche ' . $_sourceVersion . ' (' . $_sourceType . '), installez SSH-Manager (version 2.0 minimum) depuis la branche de votre choix pour utiliser le mode SSH';
+                log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_notInstalled);
+                message::add('Nut_free', $_notInstalled);
+                log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Vérification terminée');
+                break;
+            }
+
             $_pluginToInstall = update::byLogicalId('sshmanager');
             if (!is_object($_pluginToInstall)) {
                 $_pluginToInstall = new update();
             }
             $_pluginToInstall->setLogicalId('sshmanager');
             $_pluginToInstall->setType('plugin');
-            $_pluginToInstall->setSource($_pluginSource->getSource());
+            $_pluginToInstall->setSource($_sourceType);
+            $_pluginToInstall->setConfiguration('version', $_sourceVersion);
 
-            if ($_pluginSource->getSource() == 'github') {
+            if ($_sourceType == 'github') {
                 $_pluginToInstall->setConfiguration('user', $_pluginSource->getConfiguration('user'));
                 $_pluginToInstall->setConfiguration('repository', 'SSH-Manager');
-                if (strpos($_pluginSource->getConfiguration('version', 'stable'), 'dev') !== false) {
-                    $_pluginToInstall->setConfiguration('version', 'dev');
-                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installation version :: dev (GitHub)');
-                } else {
-                    $_pluginToInstall->setConfiguration('version', $_pluginSource->getConfiguration('version', 'stable'));
-                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installation version :: ' . $_pluginSource->getConfiguration('version', 'stable') . ' (GitHub)');
-                }
                 $_pluginToInstall->setConfiguration('token', $_pluginSource->getConfiguration('token'));
-            } else {
-                $_pluginToInstall->setConfiguration('version', $_pluginSource->getConfiguration('version', 'stable'));
-                log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installation version :: ' . $_pluginSource->getConfiguration('version', 'stable') . ' (Market)');
             }
+            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installation version :: ' . $_sourceVersion . ' (' . ($_sourceType == 'github' ? 'GitHub' : 'Market') . ')');
             $_pluginToInstall->save();
             $_pluginToInstall->doUpdate();
 
