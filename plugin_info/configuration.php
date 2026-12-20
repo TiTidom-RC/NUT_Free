@@ -26,21 +26,17 @@ $_versionSSHManager = config::byKey('pluginVersion', 'sshmanager', 'N/A');
 $_branchSSHManager  = config::byKey('pluginBranch',  'sshmanager', 'N/A');
 $_branchNutFree     = config::byKey('pluginBranch',  'Nut_free',   'N/A');
 
-function _branchLabel(string $branch): string {
-    if (strpos($branch, 'stable') !== false) {
-        return '<span class="label label-success text-capitalize">' . $branch . '</span>';
-    }
-    if (strpos($branch, 'beta') !== false) {
-        return '<span class="label label-warning text-capitalize">' . $branch . '</span>';
-    }
-    if (strpos($branch, 'dev') !== false) {
-        return '<span class="label label-danger text-capitalize">' . $branch . '</span>';
-    }
-    return '<span class="label label-info">N/A</span>';
-}
-
-$_labelBranchNut  = _branchLabel($_branchNutFree);
-$_labelBranchSSHM = _branchLabel($_branchSSHManager);
+$_branchLabel = function (string $branch): string {
+    $color = match (true) {
+        str_contains($branch, 'stable') => 'success',
+        str_contains($branch, 'beta') => 'warning',
+        str_contains($branch, 'dev') => 'danger',
+        default => 'info',
+    };
+    return '<span class="label label-' . $color . '">' . htmlspecialchars($branch !== '' ? $branch : 'N/A') . '</span>';
+};
+$_labelBranchNut  = $_branchLabel($_branchNutFree);
+$_labelBranchSSHM = $_branchLabel($_branchSSHManager);
 ?>
 
 <form class="form-horizontal">
