@@ -17,6 +17,7 @@
 import json
 import logging
 import os
+import re
 import socketserver
 import time
 import unicodedata
@@ -141,6 +142,52 @@ class jeedom_com:
         return True
 
 
+SECRET_MASK = "sEcReT"
+
+# Règles de masquage des secrets, miroir de Nut_free::maskSecrets côté PHP : toute nouvelle donnée sensible est ajoutée
+# des deux côtés, plutôt que masquée au cas par cas.
+_SECRET_RULES = [
+    # Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
+    (re.compile(r'''(\b[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/?#"'@:\\]+:[^\s/?#"']*@''', re.IGNORECASE), r"\1uSeR:" + SECRET_MASK + "@"),
+    (re.compile(r'''(\b[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/?#"':\\]+@''', re.IGNORECASE), r"\1uSeR@"),
+    (re.compile(r'''(\bbearer\s+)[^\s"']+''', re.IGNORECASE), r"\1" + SECRET_MASK),
+    # Argument de la ligne de commande du démon
+    (re.compile(r"(--apikey\s+)\S+"), r"\1" + SECRET_MASK),
+    # Clé API, mot de passe et identifiants NUT dans un message (JSON, dict Python, paramètre d'URL), avec ou sans guillemets
+    (re.compile(r'''(["']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["']?\s*[:=]\s*["']?)[^"'&\s,}]+''', re.IGNORECASE), r"\1" + SECRET_MASK),
+]
+
+
+def maskSecrets(text: str) -> str:
+    """Texte avec les secrets masqués (clé API, mots de passe et identifiants NUT, identifiants d'URL)"""
+    for pattern, repl in _SECRET_RULES:
+        text = pattern.sub(repl, text)
+    return text
+
+
+class SecretMaskFilter(logging.Filter):
+    """Masque, avec maskSecrets(), les secrets pouvant apparaître dans les logs du démon ou de bibliothèques tierces
+    (requests, PyNUT) : les logs sont partagés pour le support."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True  # Message mal formé : laissé au handler, qui signale l'erreur de formatage
+        redacted = maskSecrets(message)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        if record.exc_info:
+            # Le texte de l'exception n'est produit qu'au formatage, après les filtres : il est généré ici pour être masqué
+            if not record.exc_text:
+                record.exc_text = logging.Formatter().formatException(record.exc_info)
+            record.exc_text = maskSecrets(record.exc_text)
+        if record.stack_info:
+            record.stack_info = maskSecrets(record.stack_info)
+        return True
+
+
 class jeedom_utils:
 
     @staticmethod
@@ -164,6 +211,10 @@ class jeedom_utils:
             format=FORMAT,
             datefmt="%Y-%m-%d %H:%M:%S",
         )
+        # Installé avec le logger, avant toute ligne de log, toujours actif
+        secretFilter = SecretMaskFilter()
+        for logHandler in logging.root.handlers:
+            logHandler.addFilter(secretFilter)
 
     @staticmethod
     def stripped(input_str):

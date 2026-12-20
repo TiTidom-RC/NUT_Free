@@ -166,22 +166,30 @@ class Nut_free extends eqLogic {
 					log::add(__CLASS__, 'debug', '[Python-Dep] Dependencies installed. State : OK');
 				}
 			}
-			// SSH-Manager 2.0 : nécessaire seulement si au moins un équipement est en mode SSH ; l'installation des
-			// dépendances l'installe ou le met à jour
+			// SSH-Manager 2.0 : l'installation des dépendances l'installe ou le met à jour
 			if ($return['state'] === 'ok') {
-				foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
-					if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
-						$missing = self::sshManagerMissing();
-						if ($missing !== null) {
-							$return['state'] = 'nok';
-							log::add(__CLASS__, 'debug', '[SSH-Dep] ' . $missing);
-						}
-						break;
-					}
+				$missing = self::sshDependencyMissing();
+				if ($missing !== null) {
+					$return['state'] = 'nok';
+					log::add(__CLASS__, 'debug', '[SSH-Dep] ' . $missing);
 				}
 			}
 		}
 		return $return;
+	}
+
+	/**
+	 * SSH-Manager 2.0 manquant alors qu'au moins un équipement est en mode SSH (dépendance de ce mode seulement).
+	 *
+	 * @return string|null motif traduit (voir sshManagerMissing), sinon null
+	 */
+	public static function sshDependencyMissing(): ?string {
+		foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
+			if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
+				return self::sshManagerMissing();
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -727,9 +735,24 @@ class Nut_free extends eqLogic {
      *
      * @param string $sshHostId ID de l'hôte SSH Manager
      * @param string $label     libellé de la commande, repris dans le log de SSH Manager
+     * @param array<string, string> $secrets valeurs secrètes par mot-clé (voir nutAuthSSH)
      */
-    public function runSSH(string $sshHostId, string $label, string $command): sshmanager_commandResult {
-        return sshmanager::executeCmds((int) $sshHostId, [$label => $command])[$label];
+    public function runSSH(string $sshHostId, string $label, string $command, array $secrets = []): sshmanager_commandResult {
+        return sshmanager::executeCmds((int) $sshHostId, [$label => $command], secrets: $secrets)[$label];
+    }
+
+    /**
+     * Identifiants NUT pour upsrw et upscmd : les arguments, écrits avec des mots-clés, et leurs valeurs, passées à
+     * SSH Manager comme secrets (remplacées dans la commande exécutée, jamais écrites dans son log).
+     *
+     * @return array{0: string, 1: array<string, string>} arguments (vides sans identifiant) et secrets
+     */
+    public function nutAuthSSH(): array {
+        $nutUser = trim($this->getConfiguration('nutUsername', ''));
+        if ($nutUser === '') {
+            return ['', []];
+        }
+        return [' -u #nutuser# -p #nutpassword#', ['#nutuser#' => $nutUser, '#nutpassword#' => trim($this->getConfiguration('nutPassword', ''))]];
     }
 
     /**
@@ -775,12 +798,13 @@ class Nut_free extends eqLogic {
      * NUT absent du serveur (code 127 : un Synology n'installe que upsc) est un cas normal, écrit en info.
      *
      * @param string $what ce que la commande liste, pour le log
+     * @param array<string, string> $secrets identifiants NUT (voir nutAuthSSH)
      */
-    private function listNutSSH(string $sshHostId, string $label, string $command, string $what): string {
+    private function listNutSSH(string $sshHostId, string $label, string $command, string $what, array $secrets = []): string {
         $equipment = $this->getName();
         $tool      = strtok($command, ' '); // outil NUT (upsrw, upscmd), premier mot de la commande
         try {
-            $result = $this->runSSH($sshHostId, $label, $command);
+            $result = $this->runSSH($sshHostId, $label, $command, $secrets);
         } catch (\Throwable $e) {
             log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' erreur : ' . $e->getMessage());
             return '';
@@ -854,8 +878,6 @@ class Nut_free extends eqLogic {
     public function discoverSSH(): void {
         $equipment = $this->getName();
         $sshHostId = $this->getConfiguration('SSHHostId', '');
-        $nutUser   = trim($this->getConfiguration('nutUsername', ''));
-        $nutPass   = trim($this->getConfiguration('nutPassword', ''));
 
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] Début discoverSSH ---');
 
@@ -893,10 +915,8 @@ class Nut_free extends eqLogic {
             }
         }
 
-        // Arguments d'authentification NUT/upsd (optionnels)
-        $authArgs = ($nutUser !== '')
-            ? ' -u ' . escapeshellarg($nutUser) . ' -p ' . escapeshellarg($nutPass)
-            : '';
+        // Arguments d'authentification NUT/upsd (optionnels), valeurs passées comme secrets
+        [$authArgs, $authSecrets] = $this->nutAuthSSH();
 
         // --- 1. Toutes les variables via upsc (valeurs courantes) ---
         try {
@@ -914,7 +934,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 2. Variables RW via upsrw (listing sans -s) ---
-        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . escapeshellarg($ups), 'variables modifiables');
+        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . escapeshellarg($ups), 'variables modifiables', $authSecrets);
 
         // Parsing upsrw : récupère les noms de vars entre [crochets]
         $rwKeys = [];
@@ -925,7 +945,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 3. Commandes instcmd via upscmd -l ---
-        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . escapeshellarg($ups), 'commandes de l\'onduleur');
+        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . escapeshellarg($ups), 'commandes de l\'onduleur', $authSecrets);
 
         // Parsing upscmd -l : "cmdname - description" (ou juste "cmdname" selon version NUT)
         $instCmdsList = [];
@@ -1184,7 +1204,7 @@ class Nut_free extends eqLogic {
             . ' --pid '           . escapeshellarg($pidFile)
             . ' >> ' . log::getPathToLog('Nut_free_daemon') . ' 2>&1 &';
 
-        log::add('Nut_free', 'info', '[DAEMON] Démarrage : ' . $cmd);
+        log::add('Nut_free', 'info', '[DAEMON] Démarrage : ' . self::maskSecrets($cmd));
         exec($cmd);
 
         // Attente démarrage (max 20s)
@@ -1262,8 +1282,28 @@ class Nut_free extends eqLogic {
             return false;
         }
         socket_close($socket);
-        log::add('Nut_free', 'debug', '[DAEMON] Envoi : ' . $payload);
+        log::add('Nut_free', 'debug', '[DAEMON] Envoi : ' . self::maskSecrets($payload));
         return true;
+    }
+
+    /**
+     * Masque les secrets d'un texte avant de l'écrire dans le log : identifiants d'une URL, jeton « Bearer », clé API
+     * (--apikey du démon, ou clé=valeur), mots de passe et identifiants NUT (nutUsername, nutPassword). Mêmes règles,
+     * dans le même ordre, que maskSecrets côté démon (resources/nutfreed/jeedom/jeedom.py).
+     */
+    public static function maskSecrets(string $_text): string {
+        return preg_replace(
+            array(
+                // Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
+                '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+                '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
+                '/(\bbearer\s+)[^\s"\']+/i',
+                '/(--apikey\s+)\S+/',
+                '/(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["\']?\s*[:=]\s*["\']?)[^"\'&\s,}]+/i',
+            ),
+            array('$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT', '$1sEcReT'),
+            $_text
+        ) ?? '[contenu masqué : filtrage impossible]';
     }
 }
 
@@ -1332,15 +1372,13 @@ class Nut_freeCmd extends cmd {
                 if (empty($sshHostId)) {
                     throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $nutUser    = trim($eqLogic->getConfiguration('nutUsername', ''));
-                $nutPass    = trim($eqLogic->getConfiguration('nutPassword', ''));
-                $authArgs   = ($nutUser !== '') ? ' -u ' . escapeshellarg($nutUser) . ' -p ' . escapeshellarg($nutPass) : '';
+                [$authArgs, $authSecrets] = $eqLogic->nutAuthSSH();
                 $resolvedUps = $eqLogic->resolveUpsNameSSH($sshHostId);
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
                 $sshCmd = 'upsrw -s ' . escapeshellarg($nutRwVar . '=' . $value) . $authArgs . ' ' . escapeshellarg($resolvedUps);
-                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upsrw-set', $sshCmd));
+                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upsrw-set', $sshCmd, $authSecrets));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat setrwvar ' . $nutRwVar . '=' . $value . ' : ' . $result);
                 // Mise à jour immédiate : commande info correspondante + cmd_result
                 $mappedId = str_replace('.', '_', $nutRwVar);
@@ -1380,15 +1418,13 @@ class Nut_freeCmd extends cmd {
                 if (empty($sshHostId)) {
                     throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $nutUser    = trim($eqLogic->getConfiguration('nutUsername', ''));
-                $nutPass    = trim($eqLogic->getConfiguration('nutPassword', ''));
-                $authArgs   = ($nutUser !== '') ? ' -u ' . escapeshellarg($nutUser) . ' -p ' . escapeshellarg($nutPass) : '';
+                [$authArgs, $authSecrets] = $eqLogic->nutAuthSSH();
                 $resolvedUps = $eqLogic->resolveUpsNameSSH($sshHostId);
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
                 $cmd    = 'upscmd' . $authArgs . ' ' . escapeshellarg($resolvedUps) . ' ' . escapeshellarg($nutInstCmd);
-                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upscmd', $cmd));
+                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upscmd', $cmd, $authSecrets));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat instcmd ' . $nutInstCmd . ' : ' . $result);
                 $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
                 if (is_object($cmdResult)) {

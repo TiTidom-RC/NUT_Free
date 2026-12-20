@@ -9,3 +9,14 @@
 - PHP **8.2 minimum, sans repli 7.4** (Debian 12 est la cible minimum supportée depuis la version 3.0.0) ; le code doit aussi fonctionner en PHP 8.4 (Debian 13). Les syntaxes 8.0+ (`match`, `str_contains`/`str_starts_with`, named arguments, `enum`, `readonly`, union types) sont utilisables librement, sans commentaire `// TODO: PHP X.Y`. Ne pas utiliser de syntaxe > 8.2 (la CI teste 8.2).
 - La CI (`checkPHPCompat.yml`, PR vers `beta`) analyse `core/`, `desktop/` et `plugin_info/` avec PHPStan niveau 0 en PHP 8.2 et 8.4.
 - Le poste de dev tourne en PHP 8.4 (dans WSL, Debian 13), la version la plus haute, pour faire apparaître les régressions et les `Deprecated` (installation : `../Documentation/_docs/dev-environment-wsl.md`).
+
+## Tests
+
+- PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`), complété par `tests/Support/NutFreeCore.php`. Les tests d'intégration (mode SSH) visent la cible WSL `ssh-test` et sont sautés si elle ne répond pas.
+- Masquage des secrets : cas communs au PHP et au démon dans `resources/nutfreed/tests/mask_secrets_cases.json` (un nouveau cas s'ajoute là, pour les deux).
+- Démon Python, dans WSL, depuis `resources/nutfreed` : `wsl -d Debian -- '$HOME/venvs/nut_free/bin/python' -m unittest discover -s tests -t .` (guillemets simples : `$HOME` est remplacé par bash, pas par PowerShell). Ajouter ou adapter les tests de `resources/nutfreed/tests/` avec chaque correctif du démon.
+
+## Secrets dans les logs
+
+- Les logs sont partagés pour le support : la clé API de Jeedom et les identifiants NUT (`nutUsername`, `nutPassword`) n'y sont jamais écrits. `Nut_free::maskSecrets()` (PHP) et `maskSecrets()` / `SecretMaskFilter` (`resources/nutfreed/jeedom/jeedom.py`, posé sur tout le log du démon) appliquent les mêmes règles : une nouvelle donnée sensible s'ajoute des deux côtés.
+- En mode SSH, les identifiants NUT passent à SSH Manager comme secrets (`Nut_free::nutAuthSSH()`, paramètre `secrets` de `sshmanager::executeCmds`) : la commande journalisée par SSH Manager garde les mots-clés `#nutuser#` et `#nutpassword#`.
