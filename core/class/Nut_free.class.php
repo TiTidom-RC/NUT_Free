@@ -778,20 +778,21 @@ class Nut_free extends eqLogic {
      */
     private function listNutSSH(string $sshHostId, string $label, string $command, string $what): string {
         $equipment = $this->getName();
+        $tool      = strtok($command, ' '); // outil NUT (upsrw, upscmd), premier mot de la commande
         try {
             $result = $this->runSSH($sshHostId, $label, $command);
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $label . ' erreur : ' . $e->getMessage());
+            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' erreur : ' . $e->getMessage());
             return '';
         }
         if ($result->isSuccess()) {
             return trim($result->output);
         }
         if ($result->status === sshmanager_commandStatus::Completed && $result->exitStatus === 127) {
-            log::add('Nut_free', 'info', '[' . $equipment . '] ' . $label . ' absent du serveur NUT : ' . $what . ' non disponibles');
+            log::add('Nut_free', 'info', '[' . $equipment . '] ' . $tool . ' absent du serveur NUT : ' . $what . ' non disponibles');
             return '';
         }
-        log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $label . ' erreur : ' . self::sshFailure($result));
+        log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' erreur : ' . self::sshFailure($result));
         return '';
     }
 
