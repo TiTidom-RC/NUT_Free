@@ -166,6 +166,20 @@ class Nut_free extends eqLogic {
 					log::add(__CLASS__, 'debug', '[Python-Dep] Dependencies installed. State : OK');
 				}
 			}
+			// SSH-Manager 2.0 : nécessaire seulement si au moins un équipement est en mode SSH ; l'installation des
+			// dépendances l'installe ou le met à jour
+			if ($return['state'] === 'ok') {
+				foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
+					if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
+						$missing = self::sshManagerMissing();
+						if ($missing !== null) {
+							$return['state'] = 'nok';
+							log::add(__CLASS__, 'debug', '[SSH-Dep] ' . $missing);
+						}
+						break;
+					}
+				}
+			}
 		}
 		return $return;
 	}
