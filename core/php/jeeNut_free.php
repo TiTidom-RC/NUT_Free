@@ -132,6 +132,11 @@ try {
             log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] désactivé, ignoré');
             continue;
         }
+        // Valeurs du démon arrivées après un passage en mode SSH : ce mode a sa propre collecte
+        if ($eqLogic->getConfiguration('connexionMode', 'nut') !== 'nut') {
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] mode SSH, valeurs du démon ignorées');
+            continue;
+        }
 
         $updatedCount = 0;
         foreach ($values as $logicalId => $value) {

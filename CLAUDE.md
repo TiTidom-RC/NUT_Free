@@ -13,6 +13,7 @@
 ## Tests
 
 - PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`), complété par `tests/Support/NutFreeCore.php`. Les tests d'intégration (mode SSH) visent la cible WSL `ssh-test` et sont sautés si elle ne répond pas.
+- Widget : `wsl -d Debian -- node tests/js/check_widget_status.js` (icône de statut de l'onduleur, vrai code des templates dashboard et mobile).
 - Masquage des secrets : cas communs au PHP et au démon dans `resources/nutfreed/tests/mask_secrets_cases.json` (un nouveau cas s'ajoute là, pour les deux).
 - Démon Python, dans WSL, depuis `resources/nutfreed` : `wsl -d Debian -- '$HOME/venvs/nut_free/bin/python' -m unittest discover -s tests -t .` (guillemets simples : `$HOME` est remplacé par bash, pas par PowerShell). Ajouter ou adapter les tests de `resources/nutfreed/tests/` avec chaque correctif du démon.
 

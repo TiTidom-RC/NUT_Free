@@ -22,6 +22,18 @@ if TYPE_CHECKING:
     from nutfreed import NutDevice
 
 
+def boundedCycle(value: str | None, default: float, minimum: float) -> float:
+    """
+    Durée d'un cycle (secondes) reçue en argument : virgule acceptée comme séparateur décimal ; valeur absente,
+    non numérique ou inférieure au minimum remplacée par la valeur par défaut (un cycle à 0 tournerait sans pause).
+    """
+    try:
+        cycle = float(str(value).strip().replace(',', '.'))
+    except (TypeError, ValueError):
+        return default
+    return cycle if cycle >= minimum else default
+
+
 class Config:
     # --- Constantes immuables au niveau classe ---
     heartbeatFrequency: Final[int] = 600  # intervalle heartbeat en secondes

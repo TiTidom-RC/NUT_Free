@@ -334,14 +334,37 @@ class Nut_free extends eqLogic {
 	public function postSave() {
 		static::createCmd($this);
 
-		// Déclencher une première collecte selon le mode de connexion
-		$mode = $this->getConfiguration('connexionMode', 'nut');
-		if ($mode === 'nut') {
+		// Le démon ne surveille que les équipements actifs en mode NUT : ajout (première collecte), sinon retrait
+		// (équipement désactivé ou passé en mode SSH), seulement si le démon tourne
+		if ($this->getIsEnable() && $this->getConfiguration('connexionMode', 'nut') === 'nut') {
 			self::sendToDaemon(array(
 				'action' => 'add_device',
 				'device' => self::buildDevicePayload($this),
 			));
+		} elseif (self::deamon_info()['state'] === 'ok') {
+			self::sendToDaemon(array(
+				'action'    => 'remove_device',
+				'eqLogicId' => $this->getId(),
+			));
 		}
+	}
+
+	/**
+	 * Durée d'un cycle du démon (configuration du plugin, en secondes) : virgule acceptée comme séparateur décimal ;
+	 * valeur non numérique ou inférieure au minimum remplacée par la valeur par défaut, avec un avertissement (un cycle
+	 * à 0 ferait tourner le démon sans pause).
+	 */
+	public static function cycleSetting(string $key, float $default, float $minimum): float {
+		$raw = trim((string) config::byKey($key, 'Nut_free', ''));
+		if ($raw === '') {
+			return $default;
+		}
+		$value = str_replace(',', '.', $raw);
+		if (!is_numeric($value) || (float) $value < $minimum) {
+			log::add('Nut_free', 'warning', '[DAEMON] ' . $key . ' invalide (' . $raw . ', minimum ' . $minimum . ' s) : ' . $default . ' s utilisé');
+			return $default;
+		}
+		return (float) $value;
 	}
 
 	/**
@@ -680,7 +703,8 @@ class Nut_free extends eqLogic {
 			$rawValue = null;
 			if ($cmd->getType() === 'info') {
 				$rawValue = $cmd->execCmd();
-				$replace['#' . $logicalId . '#'] = $rawValue;
+				// Valeur insérée dans une chaîne JS et un attribut HTML du template (#ups_status#, #cnx_ssh#…) : échappée
+				$replace['#' . $logicalId . '#'] = htmlspecialchars((string) $rawValue, ENT_QUOTES);
 			}
 
 			// Corps : refresh géré dans le header ; commandes masquées ignorées
@@ -1177,8 +1201,8 @@ class Nut_free extends eqLogic {
         $apiKey        = jeedom::getApiKey('Nut_free');
         $socketPort    = config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT);
         $callbackUrl   = network::getNetworkAccess('internal', 'http:127.0.0.1:port:comp') . '/plugins/Nut_free/core/php/jeeNut_free.php';
-        $cyclePolling  = config::byKey('cyclePolling', 'Nut_free', 60);
-        $cycleWatcher  = config::byKey('cycleWatcher', 'Nut_free', 5);
+        $cyclePolling  = self::cycleSetting('cyclePolling', 60.0, 10.0);
+        $cycleWatcher  = self::cycleSetting('cycleWatcher', 5.0, 1.0);
         $cycleFactor   = config::byKey('cycleFactor', 'Nut_free', '1.0');
 
         if (!file_exists($python3)) {
@@ -1292,17 +1316,27 @@ class Nut_free extends eqLogic {
      * dans le même ordre, que maskSecrets côté démon (resources/nutfreed/jeedom/jeedom.py).
      */
     public static function maskSecrets(string $_text): string {
-        return preg_replace(
+        $text = preg_replace(
             array(
                 // Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
                 '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
                 '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
                 '/(\bbearer\s+)[^\s"\']+/i',
                 '/(--apikey\s+)\S+/',
-                '/(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["\']?\s*[:=]\s*["\']?)[^"\'&\s,}]+/i',
             ),
-            array('$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT', '$1sEcReT'),
+            array('$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT'),
             $_text
+        );
+        if ($text === null) {
+            return '[contenu masqué : filtrage impossible]';
+        }
+        // Clé API, mot de passe et identifiants NUT : une valeur entre guillemets est masquée jusqu'au guillemet fermant
+        // (espaces et ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un
+        // « = » et « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
+        return preg_replace_callback(
+            '/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
+            fn(array $m) => $m[1] . (in_array($m[2][0], array('"', "'"), true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
+            $text
         ) ?? '[contenu masqué : filtrage impossible]';
     }
 }

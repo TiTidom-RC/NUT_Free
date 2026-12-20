@@ -144,13 +144,17 @@
 					const iconUPS  = widgetRoot.querySelector('#iconUPS_status#id#')
 					if (!iconUPS) return
 
-					const upsStatus = '#ups_status#'
-					if (upsStatus.indexOf('OL') > -1) {
-						iconUPS.innerHTML = '<i title="#ups_status_label#" class="techno techno-plug2 tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
-					} else if (upsStatus.indexOf('DISCHRG') > -1) {
-						iconUPS.innerHTML = '<i title="#ups_status_label#" class="techno techno-low2 tooltips" style="font-size:1.1em;color:var(--al-warning-color, #FEB95E);"></i>'
+					// Drapeaux NUT de ups.status, séparés par des espaces (ex. « OB LB » : sur batterie, batterie faible)
+					const flags = '#ups_status#'.split(' ')
+					const icon = (cls, color, title) => '<i title="' + title + '" class="' + cls + ' tooltips" style="font-size:1.1em;color:' + color + ';"></i>'
+					if (flags.includes('OB')) {
+						iconUPS.innerHTML = icon('techno techno-low2', flags.includes('LB') ? 'var(--al-danger-color, #FF0000)' : 'var(--al-warning-color, #FEB95E)', '#ups_status_label#')
+					} else if (flags.includes('OL')) {
+						iconUPS.innerHTML = icon('techno techno-plug2', 'var(--al-success-color, #00FF00)', '#ups_status_label#')
+					} else if (flags.includes('DISCHRG')) {
+						iconUPS.innerHTML = icon('techno techno-low2', 'var(--al-warning-color, #FEB95E)', '#ups_status_label#')
 					} else {
-						iconUPS.innerHTML = '<i title="Pas de Réponse" class="fa fa-times tooltips" style="font-size:1.1em;color:var(--al-danger-color, #FF0000);"></i>'
+						iconUPS.innerHTML = icon('fa fa-times', 'var(--al-danger-color, #FF0000)', 'Pas de Réponse')
 					}
 				} catch (e) {
 					console.error('[NUT_Free] Error in initIconUPS:', e)

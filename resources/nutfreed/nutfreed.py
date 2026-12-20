@@ -34,10 +34,13 @@ Actions reçues via socket :
 """
 
 import logging
+import os
+import secrets
 import sys
 from pathlib import Path
 import socket
 import time
+import traceback
 import signal
 import json
 import argparse
@@ -47,7 +50,7 @@ from typing import Any
 
 # --- Import pynutclient ---
 try:
-    from PyNUTClient.PyNUT import PyNUTClient
+    from PyNUTClient.PyNUT import PyNUTClient, PyNUTError
 except ImportError as e:
     print(f'[DAEMON][IMPORT] ERREUR : pynutclient introuvable :: {e}')
     sys.exit(1)
@@ -60,7 +63,7 @@ except ImportError as e:
     sys.exit(1)
 
 # --- Import Config ---
-from utils import Config, Comm
+from utils import Config, Comm, boundedCycle
 
 # ---------------------------------------------------------------------------
 # Commandes statiques Jeedom — set minimal garanti sur tous les onduleurs :
@@ -179,10 +182,36 @@ def _nutGetVar(host: str, port: int, upsName: str, varName: str,
         return None
 
 
+class SafePyNUTClient(PyNUTClient):
+    """
+    PyNUTClient dont la lecture s'arrête quand le serveur NUT ferme la connexion. La lecture de PyNUTClient 2.8.5
+    (__read_until) ne teste pas la fin de connexion : recv() renvoie alors b'' sans attendre, et la boucle tourne
+    sans fin (100 % d'un cœur, thread bloqué). Même lecture, avec ce test.
+    """
+
+    def _PyNUTClient__read_until(self, finished_reading_data: bytes) -> bytes:
+        data = self._PyNUTClient__recv_leftover
+        while True:
+            data_end_index = data.find(finished_reading_data)
+            if data_end_index != -1:
+                break
+            chunk = self._PyNUTClient__srv_handler.recv(50)
+            if not chunk:
+                raise PyNUTError('Connexion fermée par le serveur NUT')
+            data += chunk
+        data_end_index += len(finished_reading_data)
+        if data_end_index == len(data):
+            self._PyNUTClient__recv_leftover = b''
+        else:
+            self._PyNUTClient__recv_leftover = data[data_end_index:]
+            data = data[:data_end_index]
+        return data
+
+
 def _nutClient(device: NutDevice) -> PyNUTClient:
-    """Instancie un PyNUTClient avec les paramètres de connexion du device."""
-    return PyNUTClient(host=device.host, port=device.port,
-                       login=device.nutUsername, password=device.nutPassword)
+    """Instancie un client NUT (SafePyNUTClient) avec les paramètres de connexion du device."""
+    return SafePyNUTClient(host=device.host, port=device.port,
+                           login=device.nutUsername, password=device.nutPassword)
 
 
 def getUpsStatus(device: NutDevice) -> str | None:
@@ -445,7 +474,7 @@ class Loops:
                     time.sleep(cycle)
                     continue
 
-                if message.get('apikey') != myConfig.apiKey:
+                if not isinstance(message, dict) or not secrets.compare_digest(str(message.get('apikey', '')), myConfig.apiKey):
                     logging.error('[DAEMON][SOCKET] API key invalide, message ignoré')
                     time.sleep(cycle)
                     continue
@@ -547,7 +576,6 @@ class Loops:
     # *** Boucle principale ***
     @staticmethod
     def mainLoop(cycle=0.5):
-        my_jeedom_socket.open()
         logging.info('[DAEMON][MAINLOOP] Démarrage MainLoop')
 
         # Thread pour les events venant de Jeedom
@@ -661,11 +689,13 @@ class Loops:
 
 
 # ---------------------------------------------------------------------------
-# Bootstrap du daemon — instanciation, gestionnaires de signaux, parsing des
-# arguments CLI et bloc d'exécution principal
+# Démarrage et arrêt du démon
 # ---------------------------------------------------------------------------
 
 myConfig = Config()
+
+# Socket d'écoute des ordres de Jeedom (créé par main, fermé par shutdown)
+my_jeedom_socket: Any = None
 
 
 def handler(signum=None, frame=None):
@@ -673,10 +703,18 @@ def handler(signum=None, frame=None):
     shutdown()
 
 
-def shutdown():
+def shutdown(exitCode: int = 0) -> None:
+    """
+    Arrête le démon, depuis n'importe quel thread : chaque étape a son propre try (l'échec de l'une n'empêche pas les
+    suivantes), puis os._exit, qui termine le processus aussitôt, sans attendre les threads en cours (envois vers Jeedom
+    jusqu'à 120 s, alors que deamon_stop n'accorde que 3 s avant SIGKILL). sys.exit n'arrêterait que le thread appelant.
+    """
     logging.info('[DAEMON] Shutdown :: Début arrêt...')
     myConfig.IS_ENDING = True
-    Loops._stopAllWatchers()
+    try:
+        Loops._stopAllWatchers()
+    except Exception as e:
+        logging.error('[DAEMON] Shutdown :: Erreur arrêt des watchers :: %s', e)
     try:
         if my_jeedom_socket is not None:
             my_jeedom_socket.close()
@@ -692,91 +730,120 @@ def shutdown():
         logging.debug('[DAEMON] Shutdown :: PID déjà absent')
     except Exception as e:
         logging.error('[DAEMON] Shutdown :: Erreur suppression PID :: %s', e)
-    logging.info('[DAEMON] Shutdown :: Arrêt complet')
-    sys.exit(0)
+    logging.info('[DAEMON] Shutdown :: Arrêt complet (code %d)', exitCode)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(exitCode)
 
 
-parser = argparse.ArgumentParser(description='Démon NUT Free - Connexion TCP directe vers serveurs NUT')
-parser.add_argument('--socketport',    help="Port d'écoute socket TCP",                             type=str)
-parser.add_argument('--callback',      help='URL callback Jeedom (jeeNut_free.php)',                type=str)
-parser.add_argument('--apikey',        help='Clé API Jeedom',                                       type=str)
-parser.add_argument('--cyclepolling',  help='Intervalle de polling en secondes',                    type=str)
-parser.add_argument('--cyclewatcher',  help='Intervalle du status watcher en secondes (défaut: 5)', type=str)
-parser.add_argument('--cyclefactor',   help='Facteur multiplicateur des cycles internes',           type=str)
-parser.add_argument('--loglevel',      help='Niveau de log (debug/info/warning/error)',             type=str)
-parser.add_argument('--pluginversion', help='Version du plugin',                                    type=str)
-parser.add_argument('--pid',           help='Chemin du fichier PID',                                type=str)
+def logUncaughtException(excType, excValue, excTraceback):
+    """Journalise une exception non interceptée via logging (format habituel, secrets masqués) au lieu de l'écrire brute
+    sur la sortie d'erreur."""
+    if issubclass(excType, KeyboardInterrupt):
+        sys.__excepthook__(excType, excValue, excTraceback)
+        return
+    logging.critical('[DAEMON] Exception non interceptée', exc_info=(excType, excValue, excTraceback))
 
-args = parser.parse_args()
 
-if args.socketport:
-    myConfig.socketPort = int(args.socketport)
-if args.callback:
-    myConfig.callBack = args.callback
-if args.apikey:
-    myConfig.apiKey = args.apikey
-if args.cyclepolling:
-    myConfig.cyclePolling = float(args.cyclepolling)
-if args.cyclewatcher:
-    myConfig.cycleWatcher = float(args.cyclewatcher)
-if args.cyclefactor:
-    myConfig.cycleFactor = float(args.cyclefactor)
-if args.loglevel:
-    myConfig.logLevel = args.loglevel
-if args.pluginversion:
-    myConfig.pluginVersion = args.pluginversion
-if args.pid:
-    myConfig.pidFile = args.pid
+def logUncaughtThreadException(args):
+    """Équivalent de logUncaughtException pour les exceptions non interceptées d'un thread."""
+    if args.exc_type is SystemExit:
+        return
+    logging.error('[DAEMON] Exception non interceptée dans le thread %s', args.thread.name if args.thread else '?',
+                  exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
-jeedom_utils.set_log_level(myConfig.logLevel)
 
-# Application du cycleFactor sur les cycles internes
-if myConfig.cycleFactor == 0:
-    myConfig.cycleMain = 2.0
-    myConfig.cycleComm = 1.0
-    myConfig.cycleEvent = 1.0
-    logging.warning('[DAEMON] CycleFactor=0 => cycles internes réinitialisés aux valeurs par défaut')
-elif myConfig.cycleFactor < 0.5:
-    myConfig.cycleMain = max(0.1, myConfig.cycleMain * myConfig.cycleFactor)
-    myConfig.cycleComm = max(0.1, myConfig.cycleComm * myConfig.cycleFactor)
-    myConfig.cycleEvent = max(0.1, myConfig.cycleEvent * myConfig.cycleFactor)
-    logging.warning('[DAEMON] CycleFactor < 0.5 => cycles internes réduits')
-else:
-    myConfig.cycleMain = myConfig.cycleMain * myConfig.cycleFactor
-    myConfig.cycleComm = myConfig.cycleComm * myConfig.cycleFactor
-    myConfig.cycleEvent = myConfig.cycleEvent * myConfig.cycleFactor
+def main() -> None:
+    """ Démarrage du démon : arguments, logs, socket des ordres, puis boucle principale. Appelé seulement quand le
+    fichier est lancé par Jeedom (python3 nutfreed.py ...) : un import (tests) ne démarre pas le démon """
+    global my_jeedom_socket
 
-logging.info('[DAEMON] ==========================================')
-logging.info('[DAEMON] Démarrage Démon NUT Free')
-logging.info('[DAEMON] Plugin Version : %s', myConfig.pluginVersion)
-logging.info('[DAEMON] Python Version : %s', sys.version)
-logging.info('[DAEMON] Log level      : %s', myConfig.logLevel)
-logging.info('[DAEMON] Socket port    : %d', myConfig.socketPort)
-logging.info('[DAEMON] CyclePolling   : %ss', myConfig.cyclePolling)
-logging.info('[DAEMON] CycleWatcher   : %ss (alert: %ss)', myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
-logging.info('[DAEMON] CycleFactor    : %s', myConfig.cycleFactor)
-logging.info('[DAEMON] CycleMain      : %s', myConfig.cycleMain)
-logging.info('[DAEMON] CycleComm      : %s', myConfig.cycleComm)
-logging.info('[DAEMON] CycleEvent     : %s', myConfig.cycleEvent)
-logging.info('[DAEMON] Callback       : %s', myConfig.callBack)
-logging.info('[DAEMON] PID file       : %s', myConfig.pidFile)
+    parser = argparse.ArgumentParser(description='Démon NUT Free - Connexion TCP directe vers serveurs NUT')
+    parser.add_argument('--socketport',    help="Port d'écoute socket TCP",                             type=str)
+    parser.add_argument('--callback',      help='URL callback Jeedom (jeeNut_free.php)',                type=str)
+    parser.add_argument('--apikey',        help='Clé API Jeedom',                                       type=str)
+    parser.add_argument('--cyclepolling',  help='Intervalle de polling en secondes',                    type=str)
+    parser.add_argument('--cyclewatcher',  help='Intervalle du status watcher en secondes (défaut: 5)', type=str)
+    parser.add_argument('--cyclefactor',   help='Facteur multiplicateur des cycles internes',           type=str)
+    parser.add_argument('--loglevel',      help='Niveau de log (debug/info/warning/error)',             type=str)
+    parser.add_argument('--pluginversion', help='Version du plugin',                                    type=str)
+    parser.add_argument('--pid',           help='Chemin du fichier PID',                                type=str)
+    args = parser.parse_args()
 
-signal.signal(signal.SIGTERM, handler)
-signal.signal(signal.SIGINT, handler)
+    if args.socketport:
+        myConfig.socketPort = int(args.socketport)
+    if args.callback:
+        myConfig.callBack = args.callback
+    if args.apikey:
+        myConfig.apiKey = args.apikey
+    if args.cyclepolling:
+        myConfig.cyclePolling = boundedCycle(args.cyclepolling, 60.0, 10.0)
+    if args.cyclewatcher:
+        myConfig.cycleWatcher = boundedCycle(args.cyclewatcher, 5.0, 1.0)
+    if args.cyclefactor:
+        myConfig.cycleFactor = float(args.cyclefactor)
+    if args.loglevel:
+        myConfig.logLevel = args.loglevel
+    if args.pluginversion:
+        myConfig.pluginVersion = args.pluginversion
+    if args.pid:
+        myConfig.pidFile = args.pid
 
-my_jeedom_socket: Any = None
+    # Masquage des secrets installé avant toute ligne de log (clé API masquée aussi par sa valeur)
+    jeedom_utils.set_log_level(myConfig.logLevel, secrets=[myConfig.apiKey])
+    # Exceptions non interceptées (thread principal et threads) : via logging, pour passer par le masquage des secrets
+    sys.excepthook = logUncaughtException
+    threading.excepthook = logUncaughtThreadException
 
-try:
-    if myConfig.pidFile:
-        jeedom_utils.write_pid(myConfig.pidFile)
-        logging.info('[DAEMON] PID écrit dans %s', myConfig.pidFile)
+    # Application du cycleFactor sur les cycles internes
+    if myConfig.cycleFactor == 0:
+        myConfig.cycleMain = 2.0
+        myConfig.cycleComm = 1.0
+        myConfig.cycleEvent = 1.0
+        logging.warning('[DAEMON] CycleFactor=0 => cycles internes réinitialisés aux valeurs par défaut')
+    elif myConfig.cycleFactor < 0.5:
+        myConfig.cycleMain = max(0.1, myConfig.cycleMain * myConfig.cycleFactor)
+        myConfig.cycleComm = max(0.1, myConfig.cycleComm * myConfig.cycleFactor)
+        myConfig.cycleEvent = max(0.1, myConfig.cycleEvent * myConfig.cycleFactor)
+        logging.warning('[DAEMON] CycleFactor < 0.5 => cycles internes réduits')
+    else:
+        myConfig.cycleMain = myConfig.cycleMain * myConfig.cycleFactor
+        myConfig.cycleComm = myConfig.cycleComm * myConfig.cycleFactor
+        myConfig.cycleEvent = myConfig.cycleEvent * myConfig.cycleFactor
 
-    Comm.sendToJeedom = jeedom_com(apikey=myConfig.apiKey, url=myConfig.callBack, cycle=myConfig.cycleComm)
+    logging.info('[DAEMON] ==========================================')
+    logging.info('[DAEMON] Démarrage Démon NUT Free')
+    logging.info('[DAEMON] Plugin Version : %s', myConfig.pluginVersion)
+    logging.info('[DAEMON] Python Version : %s', sys.version)
+    logging.info('[DAEMON] Log level      : %s', myConfig.logLevel)
+    logging.info('[DAEMON] Socket port    : %d', myConfig.socketPort)
+    logging.info('[DAEMON] CyclePolling   : %ss', myConfig.cyclePolling)
+    logging.info('[DAEMON] CycleWatcher   : %ss (alert: %ss)', myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
+    logging.info('[DAEMON] CycleFactor    : %s', myConfig.cycleFactor)
+    logging.info('[DAEMON] CycleMain      : %s', myConfig.cycleMain)
+    logging.info('[DAEMON] CycleComm      : %s', myConfig.cycleComm)
+    logging.info('[DAEMON] CycleEvent     : %s', myConfig.cycleEvent)
+    logging.info('[DAEMON] Callback       : %s', myConfig.callBack)
+    logging.info('[DAEMON] PID file       : %s', myConfig.pidFile)
 
-    my_jeedom_socket = jeedom_socket(address=myConfig.socketHost, port=myConfig.socketPort)
+    signal.signal(signal.SIGTERM, handler)
+    signal.signal(signal.SIGINT, handler)
 
-    Loops.mainLoop(myConfig.cycleMain)
-
-except Exception as e:
-    logging.error('[DAEMON] Erreur fatale :: %s', e)
+    try:
+        Comm.sendToJeedom = jeedom_com(apikey=myConfig.apiKey, url=myConfig.callBack, cycle=myConfig.cycleComm)
+        # Port d'écoute ouvert avant le fichier PID : un port déjà pris arrête le démon sans qu'il soit annoncé démarré
+        my_jeedom_socket = jeedom_socket(address=myConfig.socketHost, port=myConfig.socketPort)
+        my_jeedom_socket.open()
+        if myConfig.pidFile:
+            jeedom_utils.write_pid(myConfig.pidFile)
+            logging.info('[DAEMON] PID écrit dans %s', myConfig.pidFile)
+        Loops.mainLoop(myConfig.cycleMain)
+    except Exception as e:
+        logging.error('[DAEMON] Erreur fatale :: %s', e)
+        logging.debug(traceback.format_exc())
+        shutdown(1)
     shutdown()
+
+
+if __name__ == '__main__':
+    main()
