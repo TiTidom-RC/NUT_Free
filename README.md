@@ -45,7 +45,7 @@ Les commandes supplémentaires (tensions, fréquences, températures, variables 
 ## Prérequis
 
 - **Jeedom** ≥ 4.4.8
-- **Python** `3.12.12` (installé automatiquement via `pyenv` + `venv`)
+- **Python** `3.12.16` (installé automatiquement via `pyenv` + `venv`)
 - Plugin **SSH-Manager** requis uniquement pour le mode SSH
 - Dépendances Python : `pynutclient==2.8.4`, `requests==2.32.5`
 
