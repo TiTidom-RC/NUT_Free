@@ -30,49 +30,80 @@ class Nut_free extends eqLogic {
 
 	public static $_widgetPossibility = array('custom' => true, 'custom::layout' => false);
 
-    public static function cron() {
-        // Mode NUT : le daemon gère son propre polling (cyclePolling + statusWatcher) — rien à faire ici.
-        // Mode SSH : collecte synchrone via SSH-Manager, avec décalage aléatoire
-        // pour éviter les exécutions simultanées avec d'autres plugins ou équipements NUT.
-        $sshEquipments = [];
-        foreach (eqLogic::byType('Nut_free') as $eqLogic) {
-            /** @var Nut_free $eqLogic */
-            if (!$eqLogic->getIsEnable()) continue;
-            if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
-                $sshEquipments[] = $eqLogic;
+    /**
+     * Relevé d'un équipement en mode SSH, lancé par sa tâche planifiée (voir syncPollingCron) : un processus par
+     * équipement, que le Core ne relance pas tant qu'il tourne. Le mode NUT est relevé par le démon.
+     *
+     * @param array{Nut_free_Id?: int} $_options
+     */
+    public static function pullSSH($_options): void {
+        $eqLogic = eqLogic::byId($_options['Nut_free_Id'] ?? 0);
+        if (!is_object($eqLogic) || !$eqLogic->getIsEnable() || $eqLogic->getConfiguration('connexionMode', 'nut') !== 'ssh') {
+            return;
+        }
+        /** @var Nut_free $eqLogic */
+        // Décalage aléatoire (configuration du plugin, 0 = désactivé, 30 s au maximum) : étale les connexions des
+        // tâches qui démarrent à la même minute
+        $maxDelay = (int) config::byKey('sshRandomDelay', 'Nut_free', '15');
+        if ($maxDelay > 0) {
+            $delay = rand(0, min($maxDelay, 30));
+            if ($delay > 0) {
+                log::add('Nut_free', 'debug', '[' . $eqLogic->getName() . '][PULLSSH] Décalage de ' . $delay . ' s');
+                sleep($delay);
             }
         }
-        foreach ($sshEquipments as $eqLogic) {
-            /** @var Nut_free $eqLogic */
-            // Avant la première discovery (mode auto, ups vide), il n'y a pas de commandes
-            // dynamiques à mettre à jour — inutile de faire des appels SSH.
-            if ($eqLogic->getConfiguration('upsAutoSelect', 'auto') === 'auto'
-                && trim($eqLogic->getConfiguration('ups', '')) === '') {
-                log::add('Nut_free', 'debug', '[CRON][SSH] "' . $eqLogic->getName() . '" ignoré : discovery non effectuée');
-                continue;
-            }
-            // Vérification de la fréquence de polling via cronIsDue()
-            $cronExpr = trim($eqLogic->getConfiguration('sshPollingCron', '* * * * *'));
-            if ($cronExpr === '') {
-                $cronExpr = '* * * * *';
-            }
-            if (!cronIsDue($cronExpr)) {
-                log::add('Nut_free', 'debug', '[CRON][SSH] "' . $eqLogic->getName() . '" ignoré : pas encore dû (' . $cronExpr . ')');
-                continue;
-            }
-            // Décalage aléatoire : configurable dans la configuration du plugin (0 = désactivé, défaut = 15s max).
-            // Évite les exécutions simultanées avec d'autres plugins ou équipements NUT.
-            $maxDelay = (int) config::byKey('sshRandomDelay', 'Nut_free', '15');
-            if ($maxDelay > 0) {
-                $delay = rand(0, min($maxDelay, 30));
-                if ($delay > 0) {
-                    log::add('Nut_free', 'debug', '[CRON][SSH] Décalage ' . $delay . 's pour "' . $eqLogic->getName() . '"');
-                    sleep($delay);
-                }
-            }
+        try {
             $eqLogic->getInfosSSH();
             $eqLogic->refreshWidget();
+        } catch (\Throwable $e) {
+            log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '][PULLSSH] Relevé en échec : ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Tâche planifiée du relevé SSH de l'équipement : créée ou mise à jour en mode SSH (programmation « Fréquence de
+     * polling », active si l'équipement l'est), supprimée dans l'autre mode.
+     */
+    public function syncPollingCron(): void {
+        $options = array('Nut_free_Id' => intval($this->getId()));
+        $cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', $options);
+        if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
+            if (is_object($cron)) {
+                $cron->remove();
+                log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] Tâche du relevé SSH supprimée');
+            }
+            return;
+        }
+        if (!is_object($cron)) {
+            $cron = new cron();
+            $cron->setClass(__CLASS__);
+            $cron->setFunction('pullSSH');
+            $cron->setOption($options);
+            $cron->setDeamon(0);
+        }
+        $schedule = trim($this->getConfiguration('sshPollingCron', ''));
+        if ($schedule === '') {
+            $schedule = '* * * * *';
+        }
+        $cron->setEnable($this->getIsEnable() ? 1 : 0);
+        $cron->setSchedule($schedule);
+        $cron->setTimeout(self::pollingTimeout($schedule));
+        $cron->save();
+        log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] Tâche du relevé SSH : ' . $schedule . ($this->getIsEnable() ? '' : ' (désactivée)') . ', délai maximal ' . $cron->getTimeout() . ' min');
+    }
+
+    /**
+     * Délai maximal d'un relevé, en minutes, au-delà duquel le Core l'arrête : l'intervalle de la programmation
+     * (1 min pour « * * * * * », N pour « * /N »), 15 min sinon.
+     */
+    public static function pollingTimeout(string $schedule): int {
+        if ($schedule === '* * * * *') {
+            return 1;
+        }
+        if (preg_match('/^([0-9,]+|\*)\/([0-9]+)/', $schedule, $match) === 1 && (int) $match[2] > 0) {
+            return (int) $match[2];
+        }
+        return 15;
     }
 
 
@@ -179,13 +210,13 @@ class Nut_free extends eqLogic {
 	}
 
 	/**
-	 * SSH-Manager 2.0 manquant alors qu'au moins un équipement est en mode SSH (dépendance de ce mode seulement).
+	 * SSH-Manager 2.0 manquant alors qu'au moins un équipement actif est en mode SSH (dépendance de ce mode seulement).
 	 *
 	 * @return string|null motif traduit (voir sshManagerMissing), sinon null
 	 */
 	public static function sshDependencyMissing(): ?string {
 		foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
-			if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
+			if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
 				return self::sshManagerMissing();
 			}
 		}
@@ -329,10 +360,46 @@ class Nut_free extends eqLogic {
 				'eqLogicId' => $this->getId(),
 			));
 		}
+		$cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', array('Nut_free_Id' => intval($this->getId())));
+		if (is_object($cron)) {
+			$cron->remove();
+		}
+	}
+
+	/**
+	 * Refuse un réglage qui empêcherait tout relevé : auto-détection désactivée sans nom d'onduleur ; en mode SSH,
+	 * aucun hôte SSH, ou une fréquence de polling qui n'est pas une expression cron valide (sa tâche planifiée ne
+	 * s'exécuterait jamais).
+	 */
+	public function preSave() {
+		if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual' && trim($this->getConfiguration('ups', '')) === '') {
+			throw new Exception(__('Auto-détection désactivée : saisissez le nom de l\'UPS', __FILE__));
+		}
+		if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
+			return;
+		}
+		if (trim((string) $this->getConfiguration('SSHHostId', '')) === '') {
+			throw new Exception(__('Mode SSH : choisissez l\'hôte SSH de l\'équipement', __FILE__));
+		}
+		// Autre hôte SSH : le nom d'onduleur détecté sur l'ancien est oublié (nouvelle détection au prochain relevé)
+		$stored = $this->getId() == '' ? null : eqLogic::byId($this->getId());
+		if (is_object($stored) && (string) $stored->getConfiguration('SSHHostId', '') !== (string) $this->getConfiguration('SSHHostId', '')) {
+			$this->setConfiguration('upsDetected', '');
+		}
+		// Contrôle du Core : getNextRunDate() renvoie false pour une expression invalide
+		$schedule = trim($this->getConfiguration('sshPollingCron', ''));
+		if ($schedule !== '') {
+			$check = new cron();
+			$check->setSchedule($schedule);
+			if ($check->getNextRunDate() === false) {
+				throw new Exception(sprintf(__('Fréquence de polling invalide : %s', __FILE__), $schedule));
+			}
+		}
 	}
 
 	public function postSave() {
 		static::createCmd($this);
+		$this->syncPollingCron();
 
 		// Le démon ne surveille que les équipements actifs en mode NUT : ajout (première collecte), sinon retrait
 		// (équipement désactivé ou passé en mode SSH), seulement si le démon tourne
@@ -400,11 +467,14 @@ class Nut_free extends eqLogic {
 			$isEqSsh = ($eq->getConfiguration('connexionMode', 'nut') === 'ssh');
 			$order = 0;
 			foreach ($commandsConfig as $logicalId => $info) {
-				// Commandes réservées au mode SSH : ignorées sur les équipements NUT TCP
+				$cmd   = $eq->getCmd(null, $logicalId);
+				// Commandes réservées au mode SSH : supprimées d'un équipement en mode NUT
 				if (isset($info['sshOnly']) && !$isEqSsh) {
+					if (is_object($cmd)) {
+						$cmd->remove();
+					}
 					continue;
 				}
-				$cmd   = $eq->getCmd(null, $logicalId);
 				$isNew = !is_object($cmd);
 				if ($isNew) {
 					$cmd = new Nut_freeCmd();
@@ -845,48 +915,75 @@ class Nut_free extends eqLogic {
     }
 
     /**
-     * Résout le nom de l'UPS via SSH.
-     * - Mode manuel (upsAutoSelect='manual') : retourne le champ 'ups' configuré directement.
-     * - Mode auto   (upsAutoSelect='auto')   : retourne le champ 'ups' enregistré par discoverSSH(),
-     *   ou fait un appel SSH 'upsc -l' si 'ups' est encore vide (cas : discoverSSH() pré-discovery).
-     *   Le cron ne peut pas atteindre ce dernier chemin (protégé dans cron()).
-     * Aucune persistance ici — c'est discoverSSH() qui écrit dans 'ups'.
-     * Public pour être accessible depuis Nut_freeCmd::execute().
+     * Argument protégé pour le shell de l'hôte : entre apostrophes, chaque apostrophe écrite '\''. Contrairement à
+     * escapeshellarg(), aucun caractère n'est retiré, quelle que soit la langue du processus PHP (accents compris).
+     */
+    public static function shellQuote(string $value): string {
+        return "'" . str_replace("'", "'\\''", $value) . "'";
+    }
+
+    /**
+     * Nom de l'onduleur utilisé en mode SSH.
+     * - Auto-détection désactivée : le nom saisi (« Nom de l'UPS », clé ups).
+     * - Auto-détection : le nom détecté (clé upsDetected, hors du formulaire) ; s'il n'est pas encore connu, il est
+     *   détecté (voir detectUpsSSH) et enregistré.
+     * Vide si le nom n'a pas pu être obtenu (motif journalisé).
      *
-     * @param string $sshHostId  ID de l'hôte SSH-Manager
+     * @param string $sshHostId ID de l'hôte SSH Manager
      */
     public function resolveUpsNameSSH(string $sshHostId): string {
-        $equipment     = $this->getName();
-        $upsAutoSelect = $this->getConfiguration('upsAutoSelect', 'auto');
-        $ups           = trim($this->getConfiguration('ups', ''));
-
-        // Mode manuel : on fait confiance au champ 'ups' saisi par l'utilisateur
-        if ($upsAutoSelect === 'manual') {
-            log::add('Nut_free', 'debug', '[' . $equipment . '] UPS manuel : ' . $ups);
+        $equipment = $this->getName();
+        if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual') {
+            // Refusé à la sauvegarde (preSave) : ne vient que d'une configuration antérieure
+            $ups = trim($this->getConfiguration('ups', ''));
+            if ($ups === '') {
+                log::add('Nut_free', 'warning', '[' . $equipment . '] Champ « Nom de l\'UPS » vide (auto-détection désactivée)');
+            }
             return $ups;
         }
 
-        // Mode auto : 'ups' peut contenir une valeur enregistrée par discoverSSH()
+        $ups = trim($this->getConfiguration('upsDetected', ''));
         if ($ups !== '') {
-            log::add('Nut_free', 'debug', '[' . $equipment . '] UPS (enregistré par discovery) : ' . $ups);
             return $ups;
         }
-
-        // Auto-détection via SSH (cas : avant la première discovery)
         try {
-            $ups = self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l'));
-            log::add('Nut_free', 'debug', '[' . $equipment . '] UPS auto-détecté : ' . $ups);
+            $ups = $this->detectUpsSSH($sshHostId);
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] Auto-détection UPS échouée : ' . $e->getMessage());
+            log::add('Nut_free', 'error', '[' . $equipment . '] Auto-détection de l\'onduleur en échec : ' . $e->getMessage());
             return '';
         }
-
-        if (empty($ups)) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] Impossible de déterminer le nom de l\'UPS');
-            return '';
-        }
-
+        $this->setConfiguration('upsDetected', $ups);
+        $this->save(true);
         return $ups;
+    }
+
+    /**
+     * Détecte l'onduleur sur le serveur NUT (upsc -l, voir upsFromList).
+     *
+     * @param string $sshHostId ID de l'hôte SSH Manager
+     * @throws Exception commande en échec, ou aucun onduleur sur le serveur
+     */
+    public function detectUpsSSH(string $sshHostId): string {
+        return self::upsFromList(self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l')), $this->getName());
+    }
+
+    /**
+     * Onduleur retenu dans la liste de upsc -l (un nom par ligne) : le premier. Les autres, s'il y en a, sont cités
+     * dans le log : l'auto-détection désactivée permet d'en choisir un.
+     *
+     * @param string $equipment nom de l'équipement, pour le log
+     * @throws Exception aucun onduleur dans la liste
+     */
+    public static function upsFromList(string $list, string $equipment): string {
+        $names = array_values(array_filter(array_map('trim', explode("\n", $list)), fn($name) => $name !== ''));
+        if ($names === []) {
+            throw new Exception(__('aucun onduleur déclaré sur le serveur NUT', __FILE__));
+        }
+        if (count($names) > 1) {
+            log::add('Nut_free', 'info', '[' . $equipment . '] ' . sprintf(__('%d onduleurs sur le serveur NUT (%s) : %s utilisé ; pour en choisir un autre, désactivez l\'auto-détection et saisissez son nom', __FILE__), count($names), implode(', ', $names), $names[0]));
+        }
+        log::add('Nut_free', 'debug', '[' . $equipment . '] Onduleur détecté : ' . $names[0]);
+        return $names[0];
     }
 
     /**
@@ -912,30 +1009,22 @@ class Nut_free extends eqLogic {
             throw new \Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
         }
 
-        // Résolution du nom de l'UPS
-        // discoverSSH() est une action explicite : en mode auto, on interroge toujours
-        // le serveur pour obtenir le nom réel, sans se fier à la valeur en configuration.
-        $upsAutoSelect = $this->getConfiguration('upsAutoSelect', 'auto');
-        if ($upsAutoSelect === 'manual') {
-            // Mode manuel : l'utilisateur a saisi le nom lui-même
+        // Nom de l'onduleur : la synchronisation est une action explicite, l'auto-détection interroge donc toujours le
+        // serveur (onduleur remplacé ou renommé) et enregistre le résultat
+        if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual') {
             $ups = trim($this->getConfiguration('ups', ''));
-            if (empty($ups)) {
+            if ($ups === '') {
                 throw new \Exception('[' . $equipment . '] ' . __('Champ "Nom de l\'UPS" vide, synchronisation annulée', __FILE__));
             }
         } else {
-            // Mode auto : détection fraîche via SSH (ignore toute valeur en configuration)
             try {
-                $ups = self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l'));
+                $ups = $this->detectUpsSSH($sshHostId);
             } catch (\Throwable $e) {
                 throw new \Exception('[' . $equipment . '] ' . __('Auto-détection UPS échouée : ', __FILE__) . $e->getMessage());
             }
-            if (empty($ups)) {
-                throw new \Exception('[' . $equipment . '] ' . __('Impossible de déterminer le nom de l\'UPS, synchronisation annulée', __FILE__));
-            }
-            // Enregistre le nom si différent de ce qui est stocké (premier discovery ou correction)
-            if ($ups !== trim($this->getConfiguration('ups', ''))) {
-                $this->setConfiguration('ups', $ups);
-                $this->save();
+            if ($ups !== trim($this->getConfiguration('upsDetected', ''))) {
+                $this->setConfiguration('upsDetected', $ups);
+                $this->save(true);
             }
         }
 
@@ -944,7 +1033,7 @@ class Nut_free extends eqLogic {
 
         // --- 1. Toutes les variables via upsc (valeurs courantes) ---
         try {
-            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . escapeshellarg($ups)));
+            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
             throw new \Exception('[' . $equipment . '] upsc erreur : ' . $e->getMessage());
         }
@@ -958,7 +1047,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 2. Variables RW via upsrw (listing sans -s) ---
-        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . escapeshellarg($ups), 'variables modifiables', $authSecrets);
+        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . self::shellQuote($ups), 'variables modifiables', $authSecrets);
 
         // Parsing upsrw : récupère les noms de vars entre [crochets]
         $rwKeys = [];
@@ -969,7 +1058,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 3. Commandes instcmd via upscmd -l ---
-        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . escapeshellarg($ups), 'commandes de l\'onduleur', $authSecrets);
+        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . self::shellQuote($ups), 'commandes de l\'onduleur', $authSecrets);
 
         // Parsing upscmd -l : "cmdname - description" (ou juste "cmdname" selon version NUT)
         $instCmdsList = [];
@@ -1070,8 +1159,9 @@ class Nut_free extends eqLogic {
             log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $missing);
             return;
         }
+        // Refusé à la sauvegarde (preSave) : ne vient que d'une configuration antérieure
         if (empty($sshHostId)) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] SSHHostId non configuré');
+            log::add('Nut_free', 'warning', '[' . $equipment . '] Aucun hôte SSH choisi : relevé impossible');
             return;
         }
 
@@ -1080,7 +1170,7 @@ class Nut_free extends eqLogic {
 
         // --- Collecte unique de toutes les variables NUT (1 seul appel SSH) ---
         try {
-            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . escapeshellarg($ups)));
+            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] upsc erreur : ' . $e->getMessage());
             $cnxCmd = $this->getCmd('info', 'cnx_ssh');
@@ -1411,7 +1501,7 @@ class Nut_freeCmd extends cmd {
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $sshCmd = 'upsrw -s ' . escapeshellarg($nutRwVar . '=' . $value) . $authArgs . ' ' . escapeshellarg($resolvedUps);
+                $sshCmd = 'upsrw -s ' . Nut_free::shellQuote($nutRwVar . '=' . $value) . $authArgs . ' ' . Nut_free::shellQuote($resolvedUps);
                 $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upsrw-set', $sshCmd, $authSecrets));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat setrwvar ' . $nutRwVar . '=' . $value . ' : ' . $result);
                 // Mise à jour immédiate : commande info correspondante + cmd_result
@@ -1457,7 +1547,7 @@ class Nut_freeCmd extends cmd {
                 if (empty($resolvedUps)) {
                     throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
                 }
-                $cmd    = 'upscmd' . $authArgs . ' ' . escapeshellarg($resolvedUps) . ' ' . escapeshellarg($nutInstCmd);
+                $cmd    = 'upscmd' . $authArgs . ' ' . Nut_free::shellQuote($resolvedUps) . ' ' . Nut_free::shellQuote($nutInstCmd);
                 $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upscmd', $cmd, $authSecrets));
                 log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat instcmd ' . $nutInstCmd . ' : ' . $result);
                 $cmdResult = $eqLogic->getCmd('info', 'cmd_result');

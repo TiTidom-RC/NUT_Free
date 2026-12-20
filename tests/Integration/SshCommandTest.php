@@ -52,6 +52,14 @@ final class SshCommandTest extends NutFreeTestCase {
         $this->assertSame(['[onduleur de test] sh erreur : code de retour 1 : Error: Unknown UPS'], $this->logMessages('Nut_free', 'warning'));
     }
 
+    public function testQuotedValueReachesTheCommandUnchanged(): void {
+        $value = "Écran l'onduleur \$HOME `id` ü";
+
+        $result = $this->eqLogic->runSSH($this->hostId, 'quote', "printf '[%s]' " . \Nut_free::shellQuote($value));
+
+        $this->assertSame('[' . $value . ']', $result->output);
+    }
+
     public function testListOutput(): void {
         $this->assertSame("[battery.charge.low]\nValue: 10", $this->listNutSSH('upsrw', "printf '[battery.charge.low]\\nValue: 10\\n'"));
     }

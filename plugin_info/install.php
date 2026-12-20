@@ -122,22 +122,33 @@ function Nut_free_update() {
         log::add('Nut_free', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
     }
 
-    // Migration : supprimer le cron manuel créé par les anciennes versions du plugin.
-    // Jeedom appelle nativement Nut_free::cron() via plugin::cron() — un cron explicite créerait une double exécution.
+    // Tâche Nut_free::cron() créée par d'anciennes versions : la méthode n'existe plus, chaque équipement SSH a sa
+    // propre tâche (Nut_free::pullSSH)
     $oldCron = cron::byClassAndFunction('Nut_free', 'cron');
     if (is_object($oldCron)) {
         $oldCron->remove();
-        log::add('Nut_free', 'info', '[UPDATE] Cron manuel supprimé (géré nativement par Jeedom)');
+        log::add('Nut_free', 'info', '[UPDATE] Ancienne tâche Nut_free::cron() supprimée');
     }
 
     // Mise à jour des commandes de tous les équipements existants (propage nutCmd, unité, etc.)
     Nut_free::createCmd();
+
+    // Tâche planifiée du relevé SSH de chaque équipement (créée, mise à jour ou supprimée selon son mode)
+    foreach (eqLogic::byType('Nut_free') as $eqLogic) {
+        /** @var Nut_free $eqLogic */
+        try {
+            $eqLogic->syncPollingCron();
+        } catch (\Throwable $e) {
+            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] Tâche du relevé SSH non mise à jour : ' . $e->getMessage());
+        }
+    }
 }
 
 function Nut_free_remove() {
-    // Suppression du cron à la désinstallation du plugin
-    $cron = cron::byClassAndFunction('Nut_free', 'cron');
-    if (is_object($cron)) {
-        $cron->remove();
+    // Tâches planifiées du plugin : relevé SSH de chaque équipement, et Nut_free::cron() d'anciennes versions
+    foreach (array('pullSSH', 'cron') as $function) {
+        foreach (cron::searchClassAndFunction('Nut_free', $function) as $cron) {
+            $cron->remove();
+        }
     }
 }
