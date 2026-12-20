@@ -22,7 +22,7 @@ require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
  * Initialise les clés de configuration par défaut si elles sont absentes.
  * Appelé à l'installation et à la mise à jour.
  */
-function initDefaultConfig(): void {
+function Nut_free_initDefaultConfig(): void {
     $defaults = array(
         'pythonVersion'       => '?.?.?',
         'pyenvVersion'        => '?.?.?',
@@ -43,6 +43,18 @@ function initDefaultConfig(): void {
     }
 }
 
+/**
+ * Accès à l'API du plugin limité au serveur local (mode de l'API dans la configuration de Jeedom) : seul le démon
+ * l'utilise, par 127.0.0.1. Réappliqué à chaque mise à jour, journalisé quand il change.
+ */
+function Nut_free_restrictApiToLocalhost(): void {
+    $apiMode = config::byKey('api::Nut_free::mode');
+    if ($apiMode != 'localhost') {
+        config::save('api::Nut_free::mode', 'localhost');
+        log::add('Nut_free', 'info', '[API] Accès à l\'API du plugin limité au serveur local (était : ' . ($apiMode == '' ? 'enable' : $apiMode) . ')');
+    }
+}
+
 function Nut_free_install() {
     $pluginVersion = Nut_free::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Nut_free');
@@ -54,7 +66,8 @@ function Nut_free_install() {
     message::add('Nut_free', 'Installation du plugin NUT Free (Version : ' . $pluginVersion . ')', null, null);
 
     Nut_free::getPythonDepFromRequirements();
-    initDefaultConfig();
+    Nut_free_initDefaultConfig();
+    Nut_free_restrictApiToLocalhost();
 
     $dependencyInfo = Nut_free::dependancy_info();
     if (!isset($dependencyInfo['state'])) {
@@ -85,7 +98,8 @@ function Nut_free_update() {
     }
 
     Nut_free::getPythonDepFromRequirements();
-    initDefaultConfig();
+    Nut_free_initDefaultConfig();
+    Nut_free_restrictApiToLocalhost();
 
     // Nettoyage des fichiers et répertoires obsolètes des anciennes versions
     $pluginDir = dirname(__DIR__);

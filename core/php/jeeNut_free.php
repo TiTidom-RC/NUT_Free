@@ -17,10 +17,9 @@
  */
 
 /**
- * Callback HTTP reçu par le daemon Python nutfreed.
+ * Callback HTTP reçu par le daemon Python nutfreed, clé API dans l'URL (?apikey=…).
  * Format attendu (POST JSON) :
  * {
- *   "apikey": "...",
  *   "update": {
  *     "<eqLogicId>": {
  *       "<logicalId>": "<value>",
@@ -34,6 +33,15 @@
 try {
     require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
 
+    // ----- Clé API (passée dans l'URL par le démon), vérifiée avant toute lecture de la requête -----
+    // Refus : requête qui ne vient pas du démon (avertissement, sans rien de ce qui a été reçu)
+    if (!jeedom::apiAccess(init('apikey'), 'Nut_free')) {
+        log::add('Nut_free', 'warning', '[CALLBACK] Accès refusé (clé API ou adresse non autorisée)');
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'message' => 'Access denied']);
+        exit;
+    }
+
     // ----- Lecture du corps POST (une seule fois) -----
     $body = file_get_contents('php://input');
     if (empty($body)) {
@@ -42,24 +50,12 @@ try {
         exit;
     }
 
+    // Requête du démon illisible : panne, journalisée avec son motif seulement (jamais le corps)
     $data = json_decode($body, true);
     if (!is_array($data)) {
-        log::add('Nut_free', 'error', '[CALLBACK] JSON invalide :: ' . $body);
+        log::add('Nut_free', 'error', '[CALLBACK] JSON invalide (' . json_last_error_msg() . ', ' . strlen($body) . ' octets)');
         http_response_code(400);
         echo json_encode(['status' => 'error', 'message' => 'Invalid JSON']);
-        exit;
-    }
-
-    // ----- Vérification API key -----
-    $apikey = init('apikey');
-    if (empty($apikey) && isset($data['apikey'])) {
-        $apikey = $data['apikey'];
-    }
-
-    if (!jeedom::apiAccess($apikey, 'Nut_free')) {
-        log::add('Nut_free', 'error', '[CALLBACK] Accès refusé : clé API invalide');
-        http_response_code(403);
-        echo json_encode(['status' => 'error', 'message' => 'Access denied']);
         exit;
     }
 
@@ -179,7 +175,8 @@ try {
     echo json_encode(['status' => 'ok']);
 
 } catch (\Throwable $e) {
-    log::add('Nut_free', 'error', '[CALLBACK] Exception :: ' . $e->getMessage());
+    $message = Nut_free::maskSecrets($e->getMessage());
+    log::add('Nut_free', 'error', '[CALLBACK] Exception :: ' . $message);
     http_response_code(500);
-    echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+    echo json_encode(['status' => 'error', 'message' => $message]);
 }

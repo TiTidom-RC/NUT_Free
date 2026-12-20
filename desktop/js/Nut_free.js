@@ -64,7 +64,7 @@ function addCmdToTable(_cmd) {
       </div>
     </td>
     <td>
-      ${nutKey ? `<span class="label label-default" style="font-size:0.9em;display:inline-block;">${jeedom.escapeHtml ? jeedom.escapeHtml(nutKey) : nutKey}</span>` : ''}
+      ${nutKey ? '<span class="label label-default nutKey" style="font-size:0.9em;display:inline-block;"></span>' : ''}
     </td>
     <td>
       ${canBeHistorized ? '<input class="cmdAttr form-control input-sm" data-l1key="unite" placeholder="{{Unité}}" style="width:80px;">' : ''}
@@ -84,6 +84,11 @@ function addCmdToTable(_cmd) {
     innerHTML: rowHtml
   })
   row.setAttribute('data-cmd_id', init(_cmd.id))
+  // Nom de la variable ou commande NUT (fourni par le serveur NUT) : écrit comme texte, jamais interprété comme du HTML
+  const nutKeyLabel = row.querySelector('.nutKey')
+  if (nutKeyLabel) {
+    nutKeyLabel.textContent = nutKey
+  }
 
   const tbody = document.querySelector('#table_cmd tbody')
   if (!tbody) return
