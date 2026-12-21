@@ -40,9 +40,8 @@ $_labelBranchSSHM = $_branchLabel($_branchSSHManager);
 
 // SSH Manager (mode SSH seulement) : état, et ce que propose le bouton d'installation
 $_sshmState = Nut_free::sshManagerState();
-$_sshmChannel = Nut_free::sshManagerChannel();
-$_nutUpdate = update::byLogicalId('Nut_free');
-$_nutSource = is_object($_nutUpdate) ? (string) $_nutUpdate->getSource() : '';
+$_sshmSources = Nut_free::sshManagerSources();
+$_sshmDefaults = Nut_free::sshManagerDefaults();
 $_sourceName = fn (?string $source): string => match ($source) {
     'market' => 'Market',
     'github' => 'GitHub',
@@ -130,31 +129,27 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
 
         <?php if ($_sshmButton !== null && $_sshmNeedsChannel) { ?>
         <div class="form-group" id="div_sshmInstall">
-            <label class="col-md-3 control-label">{{Installer SSH Manager depuis}}
-                <sup><i class="fas fa-question-circle tooltips" title="{{Même source que NUT Free. Market : canal stable ou beta ; GitHub : nom de la branche}}"></i></sup>
+            <label class="col-md-3 control-label">{{Installer SSH Manager}}
+                <sup><i class="fas fa-question-circle tooltips" title="{{Market : canal stable ou beta. GitHub : nom de la branche, proposé seulement si SSH Manager ou NUT Free est déjà installé depuis GitHub (même compte)}}"></i></sup>
             </label>
-            <?php if ($_nutSource === 'market' || $_nutSource === 'github') { ?>
-                <div class="col-md-1">
-                    <?php echo $_sourceName($_nutSource) ?>
-                </div>
-                <div class="col-md-2">
-                    <?php if ($_nutSource === 'market') { ?>
-                        <select class="form-control" id="in_sshmChannel">
-                            <option value="stable" <?php echo $_sshmChannel === 'stable' ? 'selected' : '' ?>>stable</option>
-                            <option value="beta" <?php echo $_sshmChannel === 'beta' ? 'selected' : '' ?>>beta</option>
-                        </select>
-                    <?php } else { ?>
-                        <input class="form-control" id="in_sshmChannel" value="<?php echo htmlspecialchars((string) $_sshmChannel) ?>" placeholder="{{Branche (master, beta…)}}" />
-                    <?php } ?>
-                </div>
-                <div class="col-md-3">
-                    <a class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></a>
-                </div>
-            <?php } else { ?>
-                <div class="col-md-6">
-                    <?php echo sprintf(__('Installation impossible depuis la source de NUT Free (%s) : installez SSH Manager depuis le Market', __FILE__), htmlspecialchars($_sourceName($_nutSource))) ?>
-                </div>
-            <?php } ?>
+            <div class="col-md-6" style="display:flex; align-items:center; gap:10px;">
+                <?php if (count($_sshmSources) > 1) { ?>
+                    <select class="form-control input-sm" id="sel_sshmSource" style="width:auto;">
+                        <?php foreach ($_sshmSources as $_source) { ?>
+                            <option value="<?php echo $_source ?>" <?php echo $_sshmDefaults['source'] === $_source ? 'selected' : '' ?>><?php echo $_sourceName($_source) ?></option>
+                        <?php } ?>
+                    </select>
+                <?php } else { ?>
+                    <span><?php echo $_sourceName($_sshmSources[0]) ?></span>
+                    <input type="hidden" id="sel_sshmSource" value="<?php echo $_sshmSources[0] ?>" />
+                <?php } ?>
+                <select class="form-control input-sm" id="sel_sshmMarket" style="width:auto;<?php echo $_sshmDefaults['source'] === 'market' ? '' : ' display:none;' ?>">
+                    <option value="stable" <?php echo $_sshmDefaults['source'] === 'market' && $_sshmDefaults['channel'] === 'beta' ? '' : 'selected' ?>>stable</option>
+                    <option value="beta" <?php echo $_sshmDefaults['source'] === 'market' && $_sshmDefaults['channel'] === 'beta' ? 'selected' : '' ?>>beta</option>
+                </select>
+                <input class="form-control input-sm" id="in_sshmBranch" style="width:160px;<?php echo $_sshmDefaults['source'] === 'github' ? '' : ' display:none;' ?>" value="<?php echo $_sshmDefaults['source'] === 'github' ? htmlspecialchars($_sshmDefaults['channel']) : '' ?>" placeholder="{{Branche (master, beta…)}}" />
+                <a class="btn btn-success btn-sm" id="btn_installSSHM"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></a>
+            </div>
         </div>
         <?php } ?>
 
@@ -269,11 +264,20 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
     if (!button) {
         return
     }
-    const channel = document.getElementById('in_sshmChannel')
+    const source = document.getElementById('sel_sshmSource')
+    const market = document.getElementById('sel_sshmMarket')
+    const branch = document.getElementById('in_sshmBranch')
     const label = button.innerHTML
+    // Canal du Market ou branche GitHub, selon la source ; activation seule : ni source ni canal
+    const channel = () => source === null ? '' : (source.value === 'github' ? branch.value.trim() : market.value)
     // Branche GitHub à saisir : bouton inactif tant que le champ est vide
-    const refreshButton = () => button.classList.toggle('disabled', channel !== null && channel.value.trim() === '')
-    channel?.addEventListener('input', refreshButton)
+    const refreshButton = () => button.classList.toggle('disabled', source !== null && channel() === '')
+    source?.addEventListener('change', () => {
+        market.style.display = source.value === 'market' ? '' : 'none'
+        branch.style.display = source.value === 'github' ? '' : 'none'
+        refreshButton()
+    })
+    branch?.addEventListener('input', refreshButton)
     refreshButton()
 
     // fetch() volontaire : domUtils.ajax relance la requête sur une erreur HTTP (installation lancée plusieurs fois)
@@ -292,7 +296,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
         fetch('plugins/Nut_free/core/ajax/Nut_free.ajax.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ action: 'installSSHManager', channel: channel ? channel.value.trim() : '' })
+            body: new URLSearchParams({ action: 'installSSHManager', source: source ? source.value : '', channel: channel() })
         })
         .then((response) => {
             if (!response.ok) {

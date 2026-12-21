@@ -178,7 +178,8 @@ function Nut_free_update(): void {
     $hasSsh = false;
     foreach (eqLogic::byType('Nut_free') as $eqLogic) {
         /** @var Nut_free $eqLogic */
-        if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
+        // Équipement en mode SSH, même désactivé : gardé, il aura besoin de SSH Manager
+        if ($eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
             $hasSsh = true;
         }
         try {
@@ -188,7 +189,7 @@ function Nut_free_update(): void {
         }
     }
 
-    // Équipement actif en mode SSH sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis
+    // Équipement en mode SSH sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis
     // la configuration du plugin, jamais automatiquement
     // Seul l'ancien message « SSH Manager 2.0 minimum est nécessaire » (identifiant sshManager) est retiré, puis remis
     // s'il manque encore
