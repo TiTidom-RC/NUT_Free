@@ -96,6 +96,24 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
         </div>
 
         <div class="form-group">
+            <label class="col-md-3 control-label">{{Version Python}}
+                <sup><i class="fas fa-question-circle tooltips" title="{{Version de Python utilisée par le plugin (à indiquer sur Community)}}"></i></sup>
+            </label>
+            <div class="col-md-1">
+                <input class="configKey form-control" data-l1key="pythonVersion" readonly />
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label class="col-md-3 control-label">{{Version PyEnv}}
+                <sup><i class="fas fa-question-circle tooltips" title="{{Version de PyEnv utilisée par le plugin (à indiquer sur Community)}}"></i></sup>
+            </label>
+            <div class="col-md-1">
+                <input class="configKey form-control" data-l1key="pyenvVersion" readonly />
+            </div>
+        </div>
+
+        <div class="form-group">
             <label class="col-md-3 control-label">{{État de SSH Manager}}
                 <sup><i class="fas fa-question-circle tooltips" title="{{SSH Manager 2.0 minimum est nécessaire pour le mode SSH seulement}}"></i></sup>
             </label>
@@ -105,7 +123,7 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
                     <span style="margin-left:10px;"><?php echo sprintf(__('Installé depuis : %s (%s)', __FILE__), htmlspecialchars($_sourceName($_sshmState['source'])), htmlspecialchars((string) $_sshmState['channel'])) ?></span>
                 <?php } ?>
                 <?php if ($_sshmButton !== null && !$_sshmNeedsChannel) { ?>
-                    <button type="button" class="btn btn-success btn-sm" id="btn_installSSHM" style="margin-left:10px;"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
+                    <button type="button" class="btn btn-success btn-xs" id="btn_installSSHM" style="margin-left:10px;"><i class="fas fa-plug"></i> <?php echo $_sshmButton ?></button>
                 <?php } ?>
             </div>
         </div>
@@ -139,24 +157,6 @@ $_sshmNeedsChannel = $_sshmState['version'] === null || $_sshmTooOld;
             <?php } ?>
         </div>
         <?php } ?>
-
-        <div class="form-group">
-            <label class="col-md-3 control-label">{{Version Python}}
-                <sup><i class="fas fa-question-circle tooltips" title="{{Version de Python utilisée par le plugin (à indiquer sur Community)}}"></i></sup>
-            </label>
-            <div class="col-md-1">
-                <input class="configKey form-control" data-l1key="pythonVersion" readonly />
-            </div>
-        </div>
-
-        <div class="form-group">
-            <label class="col-md-3 control-label">{{Version PyEnv}}
-                <sup><i class="fas fa-question-circle tooltips" title="{{Version de PyEnv utilisée par le plugin (à indiquer sur Community)}}"></i></sup>
-            </label>
-            <div class="col-md-1">
-                <input class="configKey form-control" data-l1key="pyenvVersion" readonly />
-            </div>
-        </div>
 
         <div class="form-group">
             <label class="col-md-3 control-label">{{Désactiver les messages de MàJ}}
