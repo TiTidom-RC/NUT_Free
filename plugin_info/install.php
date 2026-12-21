@@ -85,8 +85,8 @@ function Nut_free_install(): void {
     $pluginBranch = Nut_free::getPluginBranch();
     config::save('pluginBranch', $pluginBranch, 'Nut_free');
 
-    message::removeAll('Nut_free');
-    message::add('Nut_free', sprintf(__('Installation du plugin NUT Free (version %s)', __FILE__), $pluginVersion));
+    message::removeAll('Nut_free', 'install');
+    message::add('Nut_free', sprintf(__('Activation du plugin NUT Free (version %s)', __FILE__), $pluginVersion), '', 'install');
 
     Nut_free::getPythonDepFromRequirements();
     Nut_free_initDefaultConfig();
@@ -116,8 +116,8 @@ function Nut_free_update(): void {
     config::save('pluginBranch', $pluginBranch, 'Nut_free');
 
     if (config::byKey('disableUpdateMsg', 'Nut_free', '0') == '0') {
-        message::removeAll('Nut_free');
-        message::add('Nut_free', sprintf(__('Mise à jour du plugin NUT Free (version %s)', __FILE__), $pluginVersion));
+        message::removeAll('Nut_free', 'update');
+        message::add('Nut_free', sprintf(__('Mise à jour du plugin NUT Free (version %s)', __FILE__), $pluginVersion), '', 'update');
     }
 
     Nut_free::getPythonDepFromRequirements();
@@ -190,6 +190,9 @@ function Nut_free_update(): void {
 
     // Équipement actif en mode SSH sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis
     // la configuration du plugin, jamais automatiquement
+    // Seul l'ancien message « SSH Manager 2.0 minimum est nécessaire » (identifiant sshManager) est retiré, puis remis
+    // s'il manque encore
+    message::removeAll('Nut_free', 'sshManager');
     $sshManagerMissing = Nut_free::sshManagerMissing();
     if ($hasSsh && $sshManagerMissing !== null) {
         log::add('Nut_free', 'warning', '[UPDATE] SSH mode equipment found: ' . $sshManagerMissing . ' (install it from the plugin configuration)');

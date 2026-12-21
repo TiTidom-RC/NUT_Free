@@ -204,6 +204,14 @@ final class SshManagerInstallTest extends NutFreeTestCase {
         \Nut_free::installSSHManager('beta');
     }
 
+    public function testSuccessRemovesOnlyTheSshManagerMessage(): void {
+        \message::add('Nut_free', 'SSH Manager 2.0 minimum est nécessaire', '', 'sshManager');
+        \message::add('Nut_free', 'Erreur du log', '', '');
+        $this->sshManager('2.0.0', false);
+        \Nut_free::installSSHManager('');
+        $this->assertSame(['Erreur du log'], array_column(\NutFreeCoreFake::$messages, 'message'));
+    }
+
     public function testUpToDateButDisabledIsOnlyEnabled(): void {
         $this->sshManager('2.0.0', false);
         $this->downloadGives('2.0.1');

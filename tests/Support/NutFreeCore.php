@@ -11,7 +11,7 @@
 final class NutFreeCoreFake {
     /** @var array<string, bool> plugins installés, par ID : true si activé ; absent du tableau = non installé */
     public static array $plugins = [];
-    /** @var list<array{plugin: string, message: string}> messages du centre de messages (message::add) */
+    /** @var list<array{plugin: string, message: string, logicalId: string}> messages du centre de messages (message::add) */
     public static array $messages = [];
     /** Exception levée par plugin::setIsEnable(1) (activation refusée, comme une Debian trop ancienne) */
     public static ?\Throwable $enableFailure = null;
@@ -61,11 +61,21 @@ class plugin {
 }
 
 /**
- * message::add : enregistre le message.
+ * message : centre de messages (message::add, message::removeAll).
  */
 class message {
     public static function add($_type, $_message, $_action = '', $_logicalId = '', $_writeMessage = true, $_channel = null) {
-        NutFreeCoreFake::$messages[] = ['plugin' => $_type, 'message' => $_message];
+        NutFreeCoreFake::$messages[] = ['plugin' => $_type, 'message' => $_message, 'logicalId' => (string) $_logicalId];
+    }
+
+    /**
+     * message::removeAll : messages d'un plugin retirés, tous ou ceux d'un identifiant logique.
+     */
+    public static function removeAll($_plugin = '', $_logicalId = '', $_search = false) {
+        NutFreeCoreFake::$messages = array_values(array_filter(NutFreeCoreFake::$messages, fn (array $message) => !(
+            ($_plugin === '' || $message['plugin'] === $_plugin) && ($_logicalId === '' || $message['logicalId'] === $_logicalId)
+        )));
+        return true;
     }
 }
 
