@@ -13,18 +13,32 @@ final class NutFreeCoreFake {
     public static array $plugins = [];
     /** @var list<array{plugin: string, message: string}> messages du centre de messages (message::add) */
     public static array $messages = [];
+    /** Exception levée par plugin::setIsEnable(1) (activation refusée, comme une Debian trop ancienne) */
+    public static ?\Throwable $enableFailure = null;
 
     public static function reset(): void {
         self::$plugins = ['sshmanager' => true];
         self::$messages = [];
+        self::$enableFailure = null;
     }
 }
 
 /**
- * plugin : seulement byId et isActive.
+ * plugin : byId, isActive et setIsEnable.
  */
 class plugin {
     public function __construct(private string $id, private bool $active) {
+    }
+
+    /**
+     * plugin::setIsEnable : active ou désactive le plugin (refus : exception).
+     */
+    public function setIsEnable($_state, $_force = false, $_foreground = false) {
+        if ($_state == 1 && NutFreeCoreFake::$enableFailure !== null) {
+            throw NutFreeCoreFake::$enableFailure;
+        }
+        $this->active = $_state == 1;
+        NutFreeCoreFake::$plugins[$this->id] = $this->active;
     }
 
     /**

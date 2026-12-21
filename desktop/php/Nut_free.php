@@ -5,6 +5,8 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('Nut_free');
 sendVarToJS('eqType', $plugin->getId());
 $eqLogics = eqLogic::byType($plugin->getId());
+// SSH Manager 2.0 manquant : pas de choix d'hôte (mode SSH), encart vers la configuration du plugin
+$sshManagerMissing = Nut_free::sshManagerMissing();
 ?>
 
 <div class="row row-overflow">
@@ -170,6 +172,19 @@ $eqLogics = eqLogic::byType($plugin->getId());
                                 </div>
                                 <!-- Mode SSH (via SSH-Manager) -->
                                 <div class="nut-ssh" style="display:none;">
+                                    <?php if ($sshManagerMissing !== null) { ?>
+                                    <!-- Liste des hôtes absente : à la sauvegarde de l'équipement, l'hôte déjà enregistré n'est pas envoyé, donc pas effacé -->
+                                    <div class="form-group">
+                                        <label class="col-sm-4 control-label">{{SSH Manager}}</label>
+                                        <div class="col-sm-6">
+                                            <div class="alert alert-warning" style="margin-bottom:0;">
+                                                <i class="fas fa-exclamation-triangle"></i> {{SSH Manager 2.0 minimum est nécessaire pour le mode SSH (à installer, mettre à jour ou activer).}}
+                                                <!-- Bouton standard de Jeedom : configuration du plugin dans sa fenêtre (core/js/plugin.template.js) -->
+                                                <a class="btn btn-warning btn-xs eqLogicAction" data-action="gotoPluginConf" style="margin-left:5px;"><i class="fas fa-wrench"></i> {{Configuration}}</a>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <?php } else { ?>
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label help" data-help="{{Choisir un hôte SSH dans la liste ou en créer un nouveau}}">{{Hôte SSH}}</label>
                                         <div class="col-sm-6">
@@ -187,6 +202,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
                                             </div>
                                         </div>
                                     </div>
+                                    <?php } ?>
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label">{{Fréquence de polling}}
                                             <sup><i class="fas fa-question-circle tooltips" title="{{Fréquence de rafraîchissement des données en mode SSH — utiliser l'assistant pour définir l'expression cron}}"></i></sup>
@@ -301,10 +317,9 @@ $eqLogics = eqLogic::byType($plugin->getId());
 
 <!-- Inclusion du helper SSH-Manager -->
 <?php
-if (class_exists('sshmanager')) {
+// Sans SSH Manager 2.0, l'encart du mode SSH remplace la liste des hôtes : rien à charger
+if ($sshManagerMissing === null) {
     include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager');
-} else {
-    log::add('Nut_free', 'debug', '[PLUGIN] sshmanager.helper.js not loaded (SSH Manager plugin not installed)');
 }
 ?>
 <?php include_file('desktop', 'Nut_free', 'js', 'Nut_free'); ?>

@@ -5,8 +5,9 @@ namespace NutFree\Tests\Unit;
 use NutFree\Tests\Support\NutFreeTestCase;
 
 /**
- * Présence de SSH Manager 2.0 (sshManagerMissing), nécessaire au mode SSH seulement (sshDependencyMissing, utilisé par
- * dependancy_info). La version antérieure à la 2.0 n'est pas simulée : les tests chargent la vraie classe 2.0.
+ * Présence de SSH Manager 2.0 (sshManagerMissing), nécessaire au mode SSH seulement : sans lui, le relevé SSH écrit
+ * « Connexion » à KO avec un avertissement. La version antérieure à la 2.0 n'est pas simulée : les tests chargent la
+ * vraie classe 2.0.
  */
 final class SshManagerPresenceTest extends NutFreeTestCase {
     public function testInstalledAndEnabled(): void {
@@ -25,16 +26,20 @@ final class SshManagerPresenceTest extends NutFreeTestCase {
         $this->assertSame('SSH Manager plugin not enabled (required for SSH mode)', \Nut_free::sshManagerMissing());
     }
 
-    public function testDependencyOnlyWithAnSshEquipment(): void {
+    public function testSshCollectionWithoutSshManagerSetsTheConnectionToKo(): void {
+        $eqLogic = self::equipment(['connexionMode' => 'ssh', 'SSHHostId' => '1']);
+        $cnx = new \Nut_freeCmd();
+        $cnx->setLogicalId('cnx');
+        $cnx->setName('Connexion');
+        $cnx->setEqLogic_id($eqLogic->getId());
+        $cnx->setType('info');
+        $cnx->save();
         unset(\NutFreeCoreFake::$plugins['sshmanager']);
-        self::equipment(['connexionMode' => 'nut']);
 
-        $this->assertNull(\Nut_free::sshDependencyMissing(), 'mode NUT seulement : SSH Manager non nécessaire');
+        $eqLogic->getInfosSSH();
 
-        $sshEquipment = self::equipment(['connexionMode' => 'ssh'], 'onduleur SSH');
-        $this->assertSame('SSH Manager plugin not installed (required for SSH mode)', \Nut_free::sshDependencyMissing());
-
-        $sshEquipment->setIsEnable(0);
-        $this->assertNull(\Nut_free::sshDependencyMissing(), 'équipement SSH désactivé : SSH Manager non nécessaire');
+        $this->assertSame('KO', $eqLogic->getCmd('info', 'cnx')->execCmd());
+        $this->assertCount(1, $this->logMessagesContaining('SSH Manager plugin not installed', 'Nut_free', 'warning'));
+        $this->assertSame([], $this->logMessages('Nut_free', 'error'));
     }
 }

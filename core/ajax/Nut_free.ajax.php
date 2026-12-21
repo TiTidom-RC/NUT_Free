@@ -99,6 +99,11 @@ try {
         ajax::success(__('ok', __FILE__));
     }
 
+    // ----- Action : installer ou mettre à jour SSH Manager (canal ou branche choisi), puis l'activer -----
+    if (init('action') == 'installSSHManager') {
+        ajax::success(Nut_free::installSSHManager((string) init('channel')));
+    }
+
     throw new Exception(sprintf(__('Action inconnue : %s', __FILE__), init('action')));
 
 } catch (\Throwable $e) {

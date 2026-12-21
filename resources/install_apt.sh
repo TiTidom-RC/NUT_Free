@@ -31,7 +31,6 @@ VENV_DIR=${BASE_DIR}/venv
 PYENV_OLDDIR=${BASE_DIR}/pyenv
 PYENV_DIR=/opt/pyenv
 PYTHON_VERSION=3.12.16
-CLI_PHP=${BASE_DIR}/../core/php/Nut_freecli.php
 
 FORCE_INST_UPDATES=0
 FORCE_INIT_PYENV=0
@@ -236,17 +235,6 @@ log "** Install Pip / Wheel :: Done **"
 echo 75 > ${PROGRESS_FILE}
 ${VENV_DIR}/bin/python3 -m pip install --no-cache-dir -r ${REQUIREMENTS_FILE} | log || fail "Install Python3 libraries"
 log "** Install Python3 libraries :: Done **"
-echo 85 > ${PROGRESS_FILE}
-log "********************"
-log "* SSH-Manager (opt) *"
-log "********************"
-if [ -f "${CLI_PHP}" ]; then
-	log "** Vérification/installation du plugin SSH-Manager... **"
-	php "${CLI_PHP}" depinstall "Nut_free_update" "SSH-Manager" 2>&1 | log || true
-	log "** SSH-Manager :: Done **"
-else
-	log "** CLI PHP introuvable, étape SSH-Manager ignorée **"
-fi
 echo 95 > ${PROGRESS_FILE}
 log "****************************"
 log "* Set Owner on Directories *"

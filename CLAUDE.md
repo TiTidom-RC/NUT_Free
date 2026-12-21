@@ -9,6 +9,7 @@
 - PHP **8.2 minimum, sans repli 7.4** (Debian 12 est la cible minimum supportée depuis la version 3.0.0) ; le code doit aussi fonctionner en PHP 8.4 (Debian 13). Les syntaxes 8.0+ (`match`, `str_contains`/`str_starts_with`, named arguments, `enum`, `readonly`, union types) sont utilisables librement, sans commentaire `// TODO: PHP X.Y`. Ne pas utiliser de syntaxe > 8.2 (la CI teste 8.2).
 - La CI (`checkPHPCompat.yml`, PR vers `beta`) analyse `core/`, `desktop/` et `plugin_info/` avec PHPStan en PHP 8.2 et 8.4, au niveau fixé dans `phpstan.neon.dist` (6), avec la classe de SSH Manager. Les fonctions appelées par Jeedom (hooks, crons, `deamon_*`, `dependancy_*`, `install.php`) ont un type de retour et des paramètres en `mixed`, précisés au besoin par un commentaire `@param` ou `@return`. Seules les méthodes que le Core déclare lui-même (`toHtml`, `execute`) gardent la signature du Core ; une propriété lue par le Core (`$_widgetPossibility`) n'a qu'un commentaire `@var`, pas de type. Les exceptions de PHPStan (ces méthodes, faux positifs dus aux commentaires de type du Core) sont déclarées dans `phpstan.neon.dist`, chacune avec sa raison.
 - Le poste de dev tourne en PHP 8.4 (dans WSL, Debian 13), la version la plus haute, pour faire apparaître les régressions et les `Deprecated` (installation : `../Documentation/_docs/dev-environment-wsl.md`).
+- **Propriétés des classes du plugin qui étendent `eqLogic` ou `cmd`** : leur nom commence toujours par `_`, statiques comprises. Le Core (`DB::getFields`) prend toute autre propriété pour une colonne de la table `eqLogic` ou `cmd`, et la sauvegarde d'un équipement ou d'une commande échoue (« Unknown column … »). Les variables locales et les constantes ne sont pas concernées.
 
 ## Tests
 
@@ -29,7 +30,7 @@ Le plugin est international : seule l'interface est traduite ; le journal est en
 | Texte | Langue |
 | --- | --- |
 | **Interface** : pages et fenêtres (`{{…}}`), noms des commandes créées, refus d'une sauvegarde (`preSave()`), erreurs renvoyées aux pages (`core/ajax`), erreur d'une commande lancée depuis le dashboard ou un scénario (`Nut_freeCmd::execute()`), centre de messages (`message::add`) | traduit : texte source en français, `__('…', __FILE__)` |
-| **Journal** : `log::add` à tous les niveaux (`install.php`, `Nut_freecli.php` et `jeeNut_free.php` compris), log du démon, motifs renvoyés par les fonctions de diagnostic (`sshFailure()`, `sshManagerMissing()`) et message d'une exception levée par la classe | anglais, jamais traduit |
+| **Journal** : `log::add` à tous les niveaux (`install.php` et `jeeNut_free.php` compris), log du démon, motifs renvoyés par les fonctions de diagnostic (`sshFailure()`, `sshManagerMissing()`) et message d'une exception levée par la classe | anglais, jamais traduit |
 | **Textes externes** : serveur NUT, système, SSH Manager, Core, sortie de la commande | jamais traduits ni reformulés, cités tels quels |
 
 Une même erreur a donc deux textes, un par lecteur : la classe écrit le motif en anglais ; le point d'entrée de l'interface l'affiche dans sa propre phrase traduite, en détail (`Nut_freeCmd::runActionSSH()`, action `discoverAll` de `core/ajax`). Chaque phrase traduite est écrite en clair dans un `__('…')` : l'outil de traduction ne relève que les textes littéraux.

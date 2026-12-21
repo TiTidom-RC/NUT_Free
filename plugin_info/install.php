@@ -133,6 +133,7 @@ function Nut_free_update(): void {
             $pluginDir . '/docs',                         // Documentation centralisée dans le projet Documentation
             $pluginDir . '/plugin_info/packages.json',    // remplacé par info.json
             $pluginDir . '/resources/install.sh',         // remplacé par install_apt.sh
+            $pluginDir . '/core/php/Nut_freecli.php',     // remplacé par le bouton de la configuration du plugin
         ];
         $cleanupRemoved = 0;
         $cleanupErrors = 0;
@@ -174,13 +175,30 @@ function Nut_free_update(): void {
     Nut_free::createCmd();
 
     // Tâche planifiée du relevé SSH de chaque équipement (créée, mise à jour ou supprimée selon son mode)
+    $hasSsh = false;
     foreach (eqLogic::byType('Nut_free') as $eqLogic) {
         /** @var Nut_free $eqLogic */
+        if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'ssh') {
+            $hasSsh = true;
+        }
         try {
             $eqLogic->syncPollingCron();
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] SSH collection task not updated (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
         }
+    }
+
+    // Équipement actif en mode SSH sans SSH Manager 2.0 (absent, désactivé ou pas encore mis à jour) : à installer depuis
+    // la configuration du plugin, jamais automatiquement
+    $sshManagerMissing = Nut_free::sshManagerMissing();
+    if ($hasSsh && $sshManagerMissing !== null) {
+        log::add('Nut_free', 'warning', '[UPDATE] SSH mode equipment found: ' . $sshManagerMissing . ' (install it from the plugin configuration)');
+        message::add(
+            'Nut_free',
+            __('SSH Manager 2.0 minimum est nécessaire pour le mode SSH : installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin NUT Free', __FILE__),
+            '<a href="/index.php?v=d&p=plugin&id=Nut_free">' . __('Configuration', __FILE__) . '</a>',
+            'sshManager'
+        );
     }
 }
 
