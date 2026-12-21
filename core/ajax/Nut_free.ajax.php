@@ -22,14 +22,14 @@
  */
 
 try {
-    require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+    require_once __DIR__ . '/../../../../core/php/core.inc.php';
     include_file('core', 'authentification', 'php');
 
     if (!isConnect('admin')) {
         throw new Exception(__('401 - Accès non autorisé', __FILE__));
     }
 
-    ajax::init(array());
+    ajax::init([]);
 
     // ----- Action : Synchroniser toutes les commandes dynamiques avec l'onduleur -----
     if (init('action') == 'discoverAll') {
@@ -52,10 +52,10 @@ try {
         $mode = $eqLogic->getConfiguration('connexionMode', 'nut');
         if ($mode === 'nut') {
             // Mode NUT : découverte async via le daemon Python
-            $sent = Nut_free::sendToDaemon(array(
+            $sent = Nut_free::sendToDaemon([
                 'action'    => 'discover_all',
                 'eqLogicId' => $eqLogicId,
-            ));
+            ]);
             if (!$sent) {
                 // Demande non partie : le statut ne reste pas « en attente »
                 $message = __('Impossible de contacter le démon (vérifiez qu\'il est démarré)', __FILE__);

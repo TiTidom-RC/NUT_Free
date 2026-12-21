@@ -31,7 +31,7 @@
  */
 
 try {
-    require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+    require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
     // ----- Clé API (passée dans l'URL par le démon), vérifiée avant toute lecture de la requête -----
     // Refus : requête qui ne vient pas du démon (avertissement, sans rien de ce qui a été reçu)

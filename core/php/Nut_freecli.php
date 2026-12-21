@@ -112,7 +112,7 @@ switch ($argv[1]) {
         break;
 }
 
-function help() {
+function help(): void {
     echo "Usage:  Nut_freecli.php [OPTIONS] COMMAND\n\n";
     echo "Nut_freecli permet d'effectuer des actions sur le plugin en ligne de commande\n\n";
     echo "Commands :\n";

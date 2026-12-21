@@ -16,14 +16,14 @@
  * along with Jeedom. If not, see <http://www.gnu.org/licenses/>.
  */
 
-require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../core/php/core.inc.php';
 
 /**
  * Initialise les clés de configuration par défaut si elles sont absentes.
  * Appelé à l'installation et à la mise à jour.
  */
 function Nut_free_initDefaultConfig(): void {
-    $defaults = array(
+    $defaults = [
         'pythonVersion'       => '?.?.?',
         'pyenvVersion'        => '?.?.?',
         'socketPort'          => '55113',
@@ -35,7 +35,7 @@ function Nut_free_initDefaultConfig(): void {
         'debugRestorePyEnv'   => '0',
         'debugRestoreVenv'    => '0',
         'disableUpdateMsg'    => '0',
-    );
+    ];
     foreach ($defaults as $key => $value) {
         if (config::byKey($key, 'Nut_free') == '') {
             config::save($key, $value, 'Nut_free');
@@ -127,18 +127,18 @@ function Nut_free_update() {
     // Nettoyage des fichiers et répertoires obsolètes des anciennes versions
     $pluginDir = dirname(__DIR__);
     try {
-        $pathsToRemove = array(
+        $pathsToRemove = [
             // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
             $pluginDir . '/ressources',                   // Ancienne orthographe → suppression pour les utilisateurs existants
             $pluginDir . '/docs',                         // Documentation centralisée dans le projet Documentation
             $pluginDir . '/plugin_info/packages.json',    // remplacé par info.json
             $pluginDir . '/resources/install.sh',         // remplacé par install_apt.sh
-        );
+        ];
         $cleanupRemoved = 0;
         $cleanupErrors = 0;
         foreach ($pathsToRemove as $path) {
             if (file_exists($path)) {
-                $output = array();
+                $output = [];
                 $returnVar = 0;
                 exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
                 if ($returnVar !== 0) {
@@ -186,7 +186,7 @@ function Nut_free_update() {
 
 function Nut_free_remove() {
     // Tâches planifiées du plugin : relevé SSH de chaque équipement, et Nut_free::cron() d'anciennes versions
-    foreach (array('pullSSH', 'cron') as $function) {
+    foreach (['pullSSH', 'cron'] as $function) {
         foreach (cron::searchClassAndFunction('Nut_free', $function) as $cron) {
             $cron->remove();
         }

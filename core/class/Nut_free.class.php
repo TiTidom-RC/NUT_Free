@@ -18,7 +18,7 @@
 
 /* * ***************************Includes********************************* */
 
-require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
 class Nut_free extends eqLogic {
 
@@ -28,7 +28,7 @@ class Nut_free extends eqLogic {
 	const DAEMON_PORT    = 55113;
 	const PYENV_PATH     = '/opt/pyenv/bin/pyenv';
 
-	public static $_widgetPossibility = array('custom' => true, 'custom::layout' => false);
+	public static $_widgetPossibility = ['custom' => true, 'custom::layout' => false];
 
     /**
      * Relevé d'un équipement en mode SSH, lancé par sa tâche planifiée (voir syncPollingCron) : un processus par
@@ -65,7 +65,7 @@ class Nut_free extends eqLogic {
      * polling », active si l'équipement l'est), supprimée dans l'autre mode.
      */
     public function syncPollingCron(): void {
-        $options = array('Nut_free_Id' => intval($this->getId()));
+        $options = ['Nut_free_Id' => intval($this->getId())];
         $cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', $options);
         if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
             if (is_object($cron)) {
@@ -107,36 +107,33 @@ class Nut_free extends eqLogic {
     }
 
 
-	public static function getPluginBranch() {
-		$pluginBranch = 'N/A';
-		try {
-			$_update = update::byLogicalId('Nut_free');
-			$pluginBranch = $_update->getConfiguration('version', 'N/A') . ' (' . $_update->getSource() . ')';
-		} catch (\Throwable $e) {
-			log::add('Nut_free', 'warning', '[BRANCH] Get ERROR :: ' . $e->getMessage());
+	/**
+	 * Branche installée et sa source (« beta (github) »…), « N/A » si le Core ne connaît pas la mise à jour du plugin.
+	 */
+	public static function getPluginBranch(): string {
+		$update = update::byLogicalId('Nut_free');
+		if (is_object($update)) {
+			$pluginBranch = $update->getConfiguration('version', 'N/A') . ' (' . $update->getSource() . ')';
+		} else {
+			$pluginBranch = 'N/A';
+			log::add(__CLASS__, 'warning', '[BRANCH] Cannot read plugin branch (no update entry)');
 		}
-		log::add('Nut_free', 'info', '[BRANCH] PluginBranch :: ' . $pluginBranch);
+		log::add(__CLASS__, 'info', '[BRANCH] Plugin branch: ' . $pluginBranch);
 		return $pluginBranch;
 	}
 
-	public static function getPluginVersion() {
-		$pluginVersion = '0.0.0';
-		try {
-			$jsonPath = dirname(__FILE__) . '/../../plugin_info/info.json';
-			if (!file_exists($jsonPath)) {
-				log::add('Nut_free', 'warning', '[VERSION] fichier info.json manquant');
-				return $pluginVersion;
-			}
-			$data = json_decode((string) file_get_contents($jsonPath), true);
-			if (!is_array($data)) {
-				log::add('Nut_free', 'warning', '[VERSION] Impossible de décoder le fichier info.json');
-				return $pluginVersion;
-			}
-			$pluginVersion = $data['pluginVersion'] ?? '0.0.0';
-		} catch (\Throwable $e) {
-			log::add('Nut_free', 'warning', '[VERSION] Get ERROR :: ' . $e->getMessage());
+	/**
+	 * Version du plugin (« pluginVersion » de plugin_info/info.json), « 0.0.0 » si elle est illisible.
+	 */
+	public static function getPluginVersion(): string {
+		$file = __DIR__ . '/../../plugin_info/info.json';
+		$data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+		$pluginVersion = is_array($data) && is_string($data['pluginVersion'] ?? null) ? $data['pluginVersion'] : null;
+		if ($pluginVersion === null) {
+			$pluginVersion = '0.0.0';
+			log::add(__CLASS__, 'warning', '[VERSION] Cannot read pluginVersion in plugin_info/info.json');
 		}
-		log::add('Nut_free', 'info', '[VERSION] PluginVersion :: ' . $pluginVersion);
+		log::add(__CLASS__, 'info', '[VERSION] Plugin version: ' . $pluginVersion);
 		return $pluginVersion;
 	}
 
@@ -165,7 +162,7 @@ class Nut_free extends eqLogic {
 	}
 
 	public static function dependancy_info() {
-		$return = array();
+		$return = [];
 		$return['log'] = log::getPathToLog(__CLASS__ . '_update');
 		$return['progress_file'] = jeedom::getTmpFolder(__CLASS__) . '/dependency';
 
@@ -244,17 +241,17 @@ class Nut_free extends eqLogic {
 		return null;
 	}
 
-	public static function getPythonDepFromRequirements() {
+	public static function getPythonDepFromRequirements(): bool {
 		$pythonDepString = '';
 		$pythonDepNum = 0;
 		try {
-			if (!file_exists(dirname(__FILE__) . '/../../resources/requirements.txt')) {
+			if (!file_exists(__DIR__ . '/../../resources/requirements.txt')) {
 				log::add('Nut_free', 'error', '[Python-Dep] Fichier requirements.txt manquant');
 				config::save('pythonDepString', $pythonDepString, 'Nut_free');
 				config::save('pythonDepNum', $pythonDepNum, 'Nut_free');
 				return false;
 			}
-			$data = file_get_contents(dirname(__FILE__) . '/../../resources/requirements.txt');
+			$data = file_get_contents(__DIR__ . '/../../resources/requirements.txt');
 			if (!is_string($data)) {
 				log::add('Nut_free', 'error', '[Python-Dep] Impossible de lire le fichier requirements.txt');
 				config::save('pythonDepString', $pythonDepString, 'Nut_free');
@@ -276,7 +273,7 @@ class Nut_free extends eqLogic {
 		return true;
 	}
 
-	public static function getPythonVersion() {
+	public static function getPythonVersion(): string {
 		$pythonVersion = '0.0.0';
 		try {
 			if (file_exists(self::VENV_PYTHON)) {
@@ -292,7 +289,7 @@ class Nut_free extends eqLogic {
 		return $pythonVersion;
 	}
 
-	public static function getPyEnvVersion() {
+	public static function getPyEnvVersion(): string {
 		$pyenvVersion = '0.0.0';
 		try {
 			if (file_exists(self::PYENV_PATH)) {
@@ -334,10 +331,10 @@ class Nut_free extends eqLogic {
 			config::save('debugRestoreVenv', '0', 'Nut_free');
 		}
 
-		return array(
+		return [
 			'script' => __DIR__ . '/../../resources/install_#stype#.sh ' . jeedom::getTmpFolder(__CLASS__) . '/dependency' . ' ' . $script_sysUpdates . ' ' . $script_restorePyEnv . ' ' . $script_restoreVenv,
 			'log'    => log::getPathToLog(__CLASS__ . '_update'),
-		);
+		];
 	}
 
 	protected static function buildDevicePayload(Nut_free $eq): array {
@@ -355,12 +352,12 @@ class Nut_free extends eqLogic {
 
 	public function preRemove() {
 		if ($this->getConfiguration('connexionMode', 'nut') === 'nut') {
-			self::sendToDaemon(array(
+			self::sendToDaemon([
 				'action'    => 'remove_device',
 				'eqLogicId' => $this->getId(),
-			));
+			]);
 		}
-		$cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', array('Nut_free_Id' => intval($this->getId())));
+		$cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', ['Nut_free_Id' => intval($this->getId())]);
 		if (is_object($cron)) {
 			$cron->remove();
 		}
@@ -408,15 +405,15 @@ class Nut_free extends eqLogic {
 			return;
 		}
 		if ($this->getIsEnable() && $this->getConfiguration('connexionMode', 'nut') === 'nut') {
-			self::sendToDaemon(array(
+			self::sendToDaemon([
 				'action' => 'add_device',
 				'device' => self::buildDevicePayload($this),
-			));
+			]);
 		} else {
-			self::sendToDaemon(array(
+			self::sendToDaemon([
 				'action'    => 'remove_device',
 				'eqLogicId' => $this->getId(),
-			));
+			]);
 		}
 	}
 
@@ -444,29 +441,29 @@ class Nut_free extends eqLogic {
 	 * Si $eqLogic est null, parcourt tous les équipements NUT Free (utilisé par install/update).
 	 * Source de vérité : $commandsConfig (variable locale, pattern DiscordLink).
 	 */
-	public static function createCmd($eqLogic = null) {
-		$commandsConfig = array(
+	public static function createCmd(?Nut_free $eqLogic = null): void {
+		$commandsConfig = [
 			// Action virtuelle
-			'refresh'              => array('name' => 'Rafraîchir',                    'type' => 'action', 'subtype' => 'other', 'isVisible' => 1, 'icon' => '<i class="fas fa-sync-alt icon_green"></i>'),
+			'refresh'              => ['name' => 'Rafraîchir',                    'type' => 'action', 'subtype' => 'other', 'isVisible' => 1, 'icon' => '<i class="fas fa-sync-alt icon_green"></i>'],
 			// Identification (quasi-universelles)
-			'device_mfr'           => array('name' => 'Fabricant',               'subtype' => 'string', 'nutCmd' => 'device.mfr',      'icon' => '<i class="fas fa-tag icon_green"></i>'),
-			'device_model'         => array('name' => 'Modèle',                                                   'subtype' => 'string', 'nutCmd' => 'device.model',    'icon' => '<i class="fas fa-tag icon_blue"></i>'),
-			'ups_serial'           => array('name' => 'Numéro Série',                                           'subtype' => 'string', 'nutCmd' => 'ups.serial',      'icon' => '<i class="fas fa-barcode icon_green"></i>'),
+			'device_mfr'           => ['name' => 'Fabricant',               'subtype' => 'string', 'nutCmd' => 'device.mfr',      'icon' => '<i class="fas fa-tag icon_green"></i>'],
+			'device_model'         => ['name' => 'Modèle',                                                   'subtype' => 'string', 'nutCmd' => 'device.model',    'icon' => '<i class="fas fa-tag icon_blue"></i>'],
+			'ups_serial'           => ['name' => 'Numéro Série',                                           'subtype' => 'string', 'nutCmd' => 'ups.serial',      'icon' => '<i class="fas fa-barcode icon_green"></i>'],
 			// Statut (seule var obligatoire NUT)
-			'ups_status'           => array('name' => 'Code NUT',                                                    'subtype' => 'string', 'nutCmd'      => 'ups.status',        'icon' => '<i class="fas fa-code icon_green"></i>'),
-			'ups_status_label'     => array('name' => 'Statut Onduleur',                                             'subtype' => 'string', 'derivedFrom' => 'ups_status',        'icon' => '<i class="fas fa-plug icon_green"></i>'),
+			'ups_status'           => ['name' => 'Code NUT',                                                    'subtype' => 'string', 'nutCmd'      => 'ups.status',        'icon' => '<i class="fas fa-code icon_green"></i>'],
+			'ups_status_label'     => ['name' => 'Statut Onduleur',                                             'subtype' => 'string', 'derivedFrom' => 'ups_status',        'icon' => '<i class="fas fa-plug icon_green"></i>'],
 			// Métriques quasi-universelles
-			'ups_load'             => array('name' => 'Charge Onduleur',          'unite' => '%',   'nutCmd'      => 'ups.load',          'icon' => '<i class="fas fa-chart-bar icon_green"></i>'),
-			'battery_charge'       => array('name' => 'Charge Batterie',          'unite' => '%',   'nutCmd'      => 'battery.charge',    'icon' => '<i class="fas fa-battery-three-quarters icon_green"></i>'),
-			'battery_runtime'      => array('name' => 'Autonomie Batterie',       'unite' => 'sec', 'nutCmd'      => 'battery.runtime',   'icon' => '<i class="fas fa-clock icon_blue"></i>'),
-			'battery_runtime_min'  => array('name' => 'Autonomie Batterie (min)', 'unite' => 'min', 'derivedFrom' => 'battery_runtime',   'icon' => '<i class="fas fa-clock icon_green"></i>'),
+			'ups_load'             => ['name' => 'Charge Onduleur',          'unite' => '%',   'nutCmd'      => 'ups.load',          'icon' => '<i class="fas fa-chart-bar icon_green"></i>'],
+			'battery_charge'       => ['name' => 'Charge Batterie',          'unite' => '%',   'nutCmd'      => 'battery.charge',    'icon' => '<i class="fas fa-battery-three-quarters icon_green"></i>'],
+			'battery_runtime'      => ['name' => 'Autonomie Batterie',       'unite' => 'sec', 'nutCmd'      => 'battery.runtime',   'icon' => '<i class="fas fa-clock icon_blue"></i>'],
+			'battery_runtime_min'  => ['name' => 'Autonomie Batterie (min)', 'unite' => 'min', 'derivedFrom' => 'battery_runtime',   'icon' => '<i class="fas fa-clock icon_green"></i>'],
 			// Virtuelle
-			'cmd_result'           => array('name' => 'Retour Commande',          'subtype' => 'string', 'isVisible' => 1,             'icon' => '<i class="fas fa-terminal icon_blue"></i>'),
+			'cmd_result'           => ['name' => 'Retour Commande',          'subtype' => 'string', 'isVisible' => 1,             'icon' => '<i class="fas fa-terminal icon_blue"></i>'],
 			// Communication avec l'onduleur (OK / KO), dans les deux modes : relevé SSH, ou démon en mode NUT
-			'cnx'                  => array('name' => 'Connexion',                'subtype' => 'string', 'isVisible' => 0,             'icon' => '<i class="fas fa-network-wired icon_blue"></i>'),
-		);
+			'cnx'                  => ['name' => 'Connexion',                'subtype' => 'string', 'isVisible' => 0,             'icon' => '<i class="fas fa-network-wired icon_blue"></i>'],
+		];
 
-		$targets = is_object($eqLogic) ? array($eqLogic) : eqLogic::byType('Nut_free');
+		$targets = is_object($eqLogic) ? [$eqLogic] : eqLogic::byType('Nut_free');
 		foreach ($targets as $eq) {
 			$order = 0;
 			foreach ($commandsConfig as $logicalId => $info) {
@@ -718,7 +715,7 @@ class Nut_free extends eqLogic {
 	}
 
 	public static function translateUpsStatus(string $raw): string {
-		$map = array(
+		$map = [
 			'OL'      => 'Sur Secteur',
 			'OB'      => 'Sur Batterie',
 			'LB'      => 'Batterie Faible',
@@ -734,9 +731,9 @@ class Nut_free extends eqLogic {
 			'BOOST'   => 'Régulation Haute',
 			'FSD'     => 'Arrêt Forcé',
 			'ALARM'   => 'Alarme',
-		);
+		];
 		$flags  = array_filter(explode(' ', strtoupper(trim($raw))));
-		$labels = array();
+		$labels = [];
 		foreach ($flags as $flag) {
 			$labels[] = $map[$flag] ?? $flag;
 		}
@@ -753,7 +750,7 @@ class Nut_free extends eqLogic {
 		if ($logicalId === 'ups_status_label') {
 			return self::translateUpsStatus($source);
 		}
-		if (substr($logicalId, -4) === '_min' && trim($source) !== '-1' && is_numeric($source)) {
+		if (str_ends_with($logicalId, '_min') && trim($source) !== '-1' && is_numeric($source)) {
 			return (string) round((float) $source / 60, 2);
 		}
 		return $source;
@@ -1050,7 +1047,7 @@ class Nut_free extends eqLogic {
         $allVars = [];
         foreach (explode("\n", $allVarsRaw) as $line) {
             $line = trim($line);
-            if ($line === '' || strpos($line, ':') === false) continue;
+            if ($line === '' || !str_contains($line, ':')) continue;
             [$k, $v] = explode(':', $line, 2);
             $allVars[trim($k)] = trim($v);
         }
@@ -1074,11 +1071,11 @@ class Nut_free extends eqLogic {
         foreach (explode("\n", $instCmdsRaw) as $line) {
             $line = trim($line);
             if ($line === '' || stripos($line, 'Instant commands') !== false) continue;
-            $cmdName = (strpos($line, ' - ') !== false)
+            $cmdName = str_contains($line, ' - ')
                 ? trim(explode(' - ', $line, 2)[0])
                 : $line;
             // Garde uniquement les noms sans espace (ex: "beeper.disable"), pas les messages d'erreur
-            if ($cmdName !== '' && strpos($cmdName, ' ') === false) {
+            if ($cmdName !== '' && !str_contains($cmdName, ' ')) {
                 $instCmdsList[] = $cmdName;
             }
         }
@@ -1193,7 +1190,7 @@ class Nut_free extends eqLogic {
         $nutData = [];
         foreach (explode("\n", $allVarsRaw) as $line) {
             $line = trim($line);
-            if ($line === '' || strpos($line, ':') === false) continue;
+            if ($line === '' || !str_contains($line, ':')) continue;
             [$varName, $varValue] = explode(':', $line, 2);
             $nutData[trim($varName)] = trim($varValue);
         }
@@ -1258,7 +1255,7 @@ class Nut_free extends eqLogic {
     }
 
     public static function deamon_info() {
-        $return = array('log' => 'Nut_free_daemon', 'state' => 'nok', 'launchable' => 'ok');
+        $return = ['log' => 'Nut_free_daemon', 'state' => 'nok', 'launchable' => 'ok'];
         $pidFile = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
         if (file_exists($pidFile)) {
             $pid = (int) trim((string) file_get_contents($pidFile));
@@ -1339,10 +1336,10 @@ class Nut_free extends eqLogic {
             // Enregistrer tous les équipements NUT actifs
             foreach (eqLogic::byType('Nut_free') as $eqLogic) {
                 if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'nut') {
-                    self::sendToDaemon(array(
+                    self::sendToDaemon([
                         'action' => 'add_device',
                         'device' => self::buildDevicePayload($eqLogic),
-                    ));
+                    ]);
                 }
             }
         } else {
@@ -1372,7 +1369,7 @@ class Nut_free extends eqLogic {
         log::add('Nut_free', 'info', '[DAEMON] Arrêté');
     }
 
-    public static function sendToDaemon(array $params) {
+    public static function sendToDaemon(array $params): bool {
         $params['apikey'] = jeedom::getApiKey('Nut_free');
         $payload = json_encode($params);
         if ($payload === false) {
@@ -1384,8 +1381,8 @@ class Nut_free extends eqLogic {
             log::add('Nut_free', 'error', '[DAEMON] socket_create erreur');
             return false;
         }
-        socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, array('sec' => 3, 'usec' => 0));
-        socket_set_option($socket, SOL_SOCKET, SO_SNDTIMEO, array('sec' => 3, 'usec' => 0));
+        socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 3, 'usec' => 0]);
+        socket_set_option($socket, SOL_SOCKET, SO_SNDTIMEO, ['sec' => 3, 'usec' => 0]);
         if (!@socket_connect($socket, '127.0.0.1', (int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT))) {
             log::add('Nut_free', 'warning', '[DAEMON] socket_connect impossible (daemon arrêté ?)');
             socket_close($socket);
@@ -1409,14 +1406,14 @@ class Nut_free extends eqLogic {
      */
     public static function maskSecrets(string $_text): string {
         $text = preg_replace(
-            array(
+            [
                 // Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
                 '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
                 '~(\b[a-z][a-z0-9+.-]*:(?:\\\\?/){2})[^\s/?#"\':\\\\]+@~i',
                 '/(\bbearer\s+)[^\s"\']+/i',
                 '/(--apikey\s+)\S+/',
-            ),
-            array('$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT'),
+            ],
+            ['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT'],
             $_text
         );
         if ($text === null) {
@@ -1427,7 +1424,7 @@ class Nut_free extends eqLogic {
         // « = » et « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
         return preg_replace_callback(
             '/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
-            fn(array $m) => $m[1] . (in_array($m[2][0], array('"', "'"), true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
+            fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
             $text
         ) ?? '[contenu masqué : filtrage impossible]';
     }
@@ -1436,7 +1433,7 @@ class Nut_free extends eqLogic {
 class Nut_freeCmd extends cmd {
 
 /*     * *************************Attributs****************************** */
-    public static $_widgetPossibility = array('custom' => false);
+    public static $_widgetPossibility = ['custom' => false];
 
 /*     * *********************Méthode d'instance************************* */
 
@@ -1479,10 +1476,10 @@ class Nut_freeCmd extends cmd {
         if ($logicalId === 'refresh') {
             log::add('Nut_free', 'info', '[' . $equipment . '] Refresh demandé (mode=' . $connexionType . ')');
             if ($connexionType === 'nut') {
-                self::sendToDaemonOrFail(array(
+                self::sendToDaemonOrFail([
                     'action'    => 'query_now',
                     'eqLogicId' => $eqLogic->getId(),
-                ));
+                ]);
             } else {
                 $eqLogic->getInfosSSH();
                 $eqLogic->refreshWidget();
@@ -1496,12 +1493,12 @@ class Nut_freeCmd extends cmd {
             $value = $_options['message'] ?? '';
             log::add('Nut_free', 'info', '[' . $equipment . '] setrwvar : ' . $nutRwVar . ' = ' . $value);
             if ($connexionType === 'nut') {
-                self::sendToDaemonOrFail(array(
+                self::sendToDaemonOrFail([
                     'action'    => 'setrwvar',
                     'eqLogicId' => $eqLogic->getId(),
                     'nutRwVar'  => $nutRwVar,
                     'value'     => (string) $value,
-                ));
+                ]);
             } else {
                 // Mode SSH : upsrw -s var=value [-u user -p pass] <ups>
                 if (($missing = Nut_free::sshManagerMissing()) !== null) {
@@ -1543,11 +1540,11 @@ class Nut_freeCmd extends cmd {
         try {
             if ($connexionType === 'nut') {
                 // Mode NUT : déléguer au daemon via PyNUT RunUPSCommand (résultat renvoyé en asynchrone via callback)
-                self::sendToDaemonOrFail(array(
+                self::sendToDaemonOrFail([
                     'action'     => 'instcmd',
                     'eqLogicId'  => $eqLogic->getId(),
                     'nutInstCmd' => $nutInstCmd,
-                ));
+                ]);
             } else {
                 // Mode SSH : exécuter upscmd sur le serveur distant
                 if (($missing = Nut_free::sshManagerMissing()) !== null) {
