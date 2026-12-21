@@ -78,7 +78,7 @@ function Nut_free_migrateConnectionCmd(): void {
     }
 }
 
-function Nut_free_install() {
+function Nut_free_install(): void {
     $pluginVersion = Nut_free::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Nut_free');
 
@@ -86,7 +86,7 @@ function Nut_free_install() {
     config::save('pluginBranch', $pluginBranch, 'Nut_free');
 
     message::removeAll('Nut_free');
-    message::add('Nut_free', 'Installation du plugin NUT Free (Version : ' . $pluginVersion . ')', null, null);
+    message::add('Nut_free', 'Installation du plugin NUT Free (Version : ' . $pluginVersion . ')');
 
     Nut_free::getPythonDepFromRequirements();
     Nut_free_initDefaultConfig();
@@ -99,7 +99,7 @@ function Nut_free_install() {
         try {
             $plugin = plugin::byId('Nut_free');
             $plugin->dependancy_install();
-        } catch (\Throwable $th) {
+        } catch (\Throwable) {
             message::add('Nut_free', __('Une erreur est survenue à la mise à jour automatique des dépendances. Vérifiez les logs et relancez les dépendances manuellement', __FILE__));
         }
     }
@@ -108,7 +108,7 @@ function Nut_free_install() {
     Nut_free::createCmd();
 }
 
-function Nut_free_update() {
+function Nut_free_update(): void {
     $pluginVersion = Nut_free::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Nut_free');
 
@@ -117,7 +117,7 @@ function Nut_free_update() {
 
     if (config::byKey('disableUpdateMsg', 'Nut_free', '0') == '0') {
         message::removeAll('Nut_free');
-        message::add('Nut_free', 'Mise à jour du plugin NUT Free (Version : ' . $pluginVersion . ')', null, null);
+        message::add('Nut_free', 'Mise à jour du plugin NUT Free (Version : ' . $pluginVersion . ')');
     }
 
     Nut_free::getPythonDepFromRequirements();
@@ -184,7 +184,7 @@ function Nut_free_update() {
     }
 }
 
-function Nut_free_remove() {
+function Nut_free_remove(): void {
     // Tâches planifiées du plugin : relevé SSH de chaque équipement, et Nut_free::cron() d'anciennes versions
     foreach (['pullSSH', 'cron'] as $function) {
         foreach (cron::searchClassAndFunction('Nut_free', $function) as $cron) {

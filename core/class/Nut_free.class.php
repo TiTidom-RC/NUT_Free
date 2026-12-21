@@ -28,6 +28,7 @@ class Nut_free extends eqLogic {
 	const DAEMON_PORT    = 55113;
 	const PYENV_PATH     = '/opt/pyenv/bin/pyenv';
 
+	/** @var array<string, bool> options de widget lues par le Core */
 	public static $_widgetPossibility = ['custom' => true, 'custom::layout' => false];
 
     /**
@@ -36,7 +37,7 @@ class Nut_free extends eqLogic {
      *
      * @param array{Nut_free_Id?: int} $_options
      */
-    public static function pullSSH($_options): void {
+    public static function pullSSH(mixed $_options): void {
         $eqLogic = eqLogic::byId($_options['Nut_free_Id'] ?? 0);
         if (!is_object($eqLogic) || !$eqLogic->getIsEnable() || $eqLogic->getConfiguration('connexionMode', 'nut') !== 'ssh') {
             return;
@@ -65,7 +66,7 @@ class Nut_free extends eqLogic {
      * polling », active si l'équipement l'est), supprimée dans l'autre mode.
      */
     public function syncPollingCron(): void {
-        $options = ['Nut_free_Id' => intval($this->getId())];
+        $options = ['Nut_free_Id' => (int) $this->getId()];
         $cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', $options);
         if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
             if (is_object($cron)) {
@@ -137,7 +138,7 @@ class Nut_free extends eqLogic {
 		return $pluginVersion;
 	}
 
-	public static function getConfigForCommunity() {
+	public static function getConfigForCommunity(): string {
 		$isSSHMExist = class_exists('sshmanager');
 
 		$CommunityInfo = "```\n";
@@ -149,7 +150,7 @@ class Nut_free extends eqLogic {
 
 		$eqLogics = eqLogic::byType('Nut_free');
 		$nbTotal   = count($eqLogics);
-		$nbEnabled = count(array_filter($eqLogics, function($eq) { return $eq->getIsEnable(); }));
+		$nbEnabled = count(array_filter($eqLogics, fn ($eq) => (bool) $eq->getIsEnable()));
 		$CommunityInfo .= 'Équipements : ' . $nbEnabled . ' actif(s) / ' . $nbTotal . " total\n";
 
 		if (!$isSSHMExist) {
@@ -161,7 +162,10 @@ class Nut_free extends eqLogic {
 		return $CommunityInfo;
 	}
 
-	public static function dependancy_info() {
+	/**
+	 * @return array<string, string> log, fichier de progression et état (ok, nok, in_progress) des dépendances
+	 */
+	public static function dependancy_info(): array {
 		$return = [];
 		$return['log'] = log::getPathToLog(__CLASS__ . '_update');
 		$return['progress_file'] = jeedom::getTmpFolder(__CLASS__) . '/dependency';
@@ -188,7 +192,7 @@ class Nut_free extends eqLogic {
 					log::add(__CLASS__, 'debug', '[Python-Dep] Regex used: ' . $pythonDepString);
 					// Log actual pip freeze content for debugging
 					$pipFreeze = shell_exec(self::VENV_PYTHON . ' -m pip --no-cache-dir freeze');
-					log::add(__CLASS__, 'debug', '[Python-Dep] Pip Freeze Output: ' . str_replace(PHP_EOL, ' | ', trim($pipFreeze)));
+					log::add(__CLASS__, 'debug', '[Python-Dep] Pip Freeze Output: ' . str_replace(PHP_EOL, ' | ', trim((string) $pipFreeze)));
 				} else {
 					$return['state'] = 'ok';
 					log::add(__CLASS__, 'debug', '[Python-Dep] Dependencies installed. State : OK');
@@ -311,7 +315,10 @@ class Nut_free extends eqLogic {
 		return $pyenvVersion;
 	}
 
-	public static function dependancy_install() {
+	/**
+	 * @return array<string, string> script d'installation et son log
+	 */
+	public static function dependancy_install(): array {
 		log::remove(__CLASS__ . '_update');
 
 		$script_sysUpdates  = 0;
@@ -337,6 +344,9 @@ class Nut_free extends eqLogic {
 		];
 	}
 
+	/**
+	 * @return array<string, mixed>
+	 */
 	protected static function buildDevicePayload(Nut_free $eq): array {
 		return [
 			'eqLogicId'   => $eq->getId(),
@@ -350,14 +360,14 @@ class Nut_free extends eqLogic {
 		];
 	}
 
-	public function preRemove() {
+	public function preRemove(): void {
 		if ($this->getConfiguration('connexionMode', 'nut') === 'nut') {
 			self::sendToDaemon([
 				'action'    => 'remove_device',
 				'eqLogicId' => $this->getId(),
 			]);
 		}
-		$cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', ['Nut_free_Id' => intval($this->getId())]);
+		$cron = cron::byClassAndFunction(__CLASS__, 'pullSSH', ['Nut_free_Id' => (int) $this->getId()]);
 		if (is_object($cron)) {
 			$cron->remove();
 		}
@@ -368,7 +378,7 @@ class Nut_free extends eqLogic {
 	 * aucun hôte SSH, ou une fréquence de polling qui n'est pas une expression cron valide (sa tâche planifiée ne
 	 * s'exécuterait jamais).
 	 */
-	public function preSave() {
+	public function preSave(): void {
 		if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual' && trim($this->getConfiguration('ups', '')) === '') {
 			throw new Exception(__('Auto-détection désactivée : saisissez le nom de l\'UPS', __FILE__));
 		}
@@ -394,7 +404,7 @@ class Nut_free extends eqLogic {
 		}
 	}
 
-	public function postSave() {
+	public function postSave(): void {
 		static::createCmd($this);
 		$this->syncPollingCron();
 
@@ -484,9 +494,7 @@ class Nut_free extends eqLogic {
 					$cmd->setName(__($info['name'], __FILE__));
 					$cmd->setOrder($order);
 					$cmd->setUnite($info['unite'] ?? '');
-					if (isset($info['icon'])) {
-						$cmd->setDisplay('icon', $info['icon']);
-					}
+					$cmd->setDisplay('icon', $info['icon']);
 					if (($info['type'] ?? 'info') === 'info') {
 						$cmd->setDisplay('showIconAndNamedashboard', 1);
 						$cmd->setDisplay('showIconAndNamemobile', 1);
@@ -515,7 +523,7 @@ class Nut_free extends eqLogic {
 	 * Pour toute var avec unit='sec', une commande jumelle <logicalId>_min est aussi créée.
 	 *
 	 * @param Nut_free $eqLogic   Équipement cible
-	 * @param array    $payload   {info_vars: [...], rw_vars: [...], instcmds: [...]}
+	 * @param array<string, mixed> $payload {info_vars: [...], rw_vars: [...], instcmds: [...]}
 	 */
 	public static function createDynamicCmd(Nut_free $eqLogic, array $payload): void {
 		$eqId  = $eqLogic->getId();
@@ -566,7 +574,7 @@ class Nut_free extends eqLogic {
 		// --- info_vars : commandes info lecture seule ---
 		foreach ($payload['info_vars'] ?? [] as $entry) {
 			$logicalId = $entry['logicalId'];
-			$rawVal    = isset($entry['value']) ? (string) $entry['value'] : '';
+			$rawVal    = (string) ($entry['value'] ?? '');
 			$unit      = $entry['unit'] ?? '';
 			$makeInfo($logicalId, $entry['name'], $entry['subtype'] ?? 'string', $unit, $entry['nut_var'], $entry['icon'] ?? 'fas fa-circle', $rawVal);
 			if ($unit === 'sec') {
@@ -578,7 +586,7 @@ class Nut_free extends eqLogic {
 		// --- rw_vars : commande info (valeur courante) + commande action écriture (<logicalId>_set) ---
 		foreach ($payload['rw_vars'] ?? [] as $entry) {
 			$logicalId = $entry['logicalId'];
-			$rawVal    = isset($entry['value']) ? (string) $entry['value'] : '';
+			$rawVal    = (string) ($entry['value'] ?? '');
 			$unit      = $entry['unit'] ?? '';
 			// Info
 			$makeInfo($logicalId, $entry['name'], $entry['subtype'] ?? 'string', $unit, $entry['nut_var'], $entry['icon'] ?? 'fas fa-sliders-h icon_blue', $rawVal);
@@ -705,11 +713,11 @@ class Nut_free extends eqLogic {
 	/*
 	 * Permet de crypter/décrypter automatiquement des champs de configuration des équipements
 	 */
-	public function decrypt() {
+	public function decrypt(): void {
 		$this->setConfiguration('nutUsername', utils::decrypt($this->getConfiguration('nutUsername')));
 		$this->setConfiguration('nutPassword', utils::decrypt($this->getConfiguration('nutPassword')));
 	}
-	public function encrypt() {
+	public function encrypt(): void {
 		$this->setConfiguration('nutUsername', utils::encrypt($this->getConfiguration('nutUsername')));
 		$this->setConfiguration('nutPassword', utils::encrypt($this->getConfiguration('nutPassword')));
 	}
@@ -1254,7 +1262,10 @@ class Nut_free extends eqLogic {
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] Fin collecte NUT ---');
     }
 
-    public static function deamon_info() {
+    /**
+     * @return array<string, string> log, état (ok, nok) et possibilité de lancer le démon
+     */
+    public static function deamon_info(): array {
         $return = ['log' => 'Nut_free_daemon', 'state' => 'nok', 'launchable' => 'ok'];
         $pidFile = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
         if (file_exists($pidFile)) {
@@ -1268,7 +1279,7 @@ class Nut_free extends eqLogic {
         return $return;
     }
 
-    public static function deamon_start() {
+    public static function deamon_start(): bool {
         $daemonInfo = self::deamon_info();
         if ($daemonInfo['state'] === 'ok') {
             log::add('Nut_free', 'info', '[DAEMON] Déjà en cours d\'exécution, arrêt préalable');
@@ -1334,6 +1345,7 @@ class Nut_free extends eqLogic {
         if ($ok) {
             log::add('Nut_free', 'info', '[DAEMON] Démarré avec succès');
             // Enregistrer tous les équipements NUT actifs
+            /** @var Nut_free $eqLogic */
             foreach (eqLogic::byType('Nut_free') as $eqLogic) {
                 if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'nut') {
                     self::sendToDaemon([
@@ -1349,7 +1361,7 @@ class Nut_free extends eqLogic {
         return $ok;
     }
 
-    public static function deamon_stop() {
+    public static function deamon_stop(): void {
         $pidFile = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
         if (file_exists($pidFile)) {
             $pid = (int) trim((string) file_get_contents($pidFile));
@@ -1369,6 +1381,9 @@ class Nut_free extends eqLogic {
         log::add('Nut_free', 'info', '[DAEMON] Arrêté');
     }
 
+    /**
+     * @param array<string, mixed> $params ordre pour le démon (action et données)
+     */
     public static function sendToDaemon(array $params): bool {
         $params['apikey'] = jeedom::getApiKey('Nut_free');
         $payload = json_encode($params);
@@ -1433,6 +1448,7 @@ class Nut_free extends eqLogic {
 class Nut_freeCmd extends cmd {
 
 /*     * *************************Attributs****************************** */
+    /** @var array<string, bool> options de widget lues par le Core */
     public static $_widgetPossibility = ['custom' => false];
 
 /*     * *********************Méthode d'instance************************* */
@@ -1452,6 +1468,7 @@ class Nut_freeCmd extends cmd {
      * Ordre d'une action en mode NUT envoyé au démon : une action non envoyée (démon arrêté) est une erreur, affichée
      * dans l'interface ou le log du scénario, jamais une réussite silencieuse.
      *
+     * @param array<string, mixed> $params ordre pour le démon (action et données)
      * @throws Exception démon injoignable
      */
     private static function sendToDaemonOrFail(array $params): void {

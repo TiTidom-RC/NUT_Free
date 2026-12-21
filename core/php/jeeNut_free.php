@@ -82,9 +82,8 @@ try {
             if (!is_array($payload)) {
                 continue;
             }
-            /** @var Nut_free $eqLogic */
             $eqLogic = Nut_free::byId($eqLogicId);
-            if (!is_object($eqLogic)) {
+            if (!$eqLogic instanceof Nut_free) {
                 log::add('Nut_free', 'warning', '[CALLBACK] discover_result :: eqLogic introuvable : ' . $eqLogicId);
                 continue;
             }
@@ -115,9 +114,8 @@ try {
             continue;
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
+        if (!$eqLogic instanceof Nut_free) {
             log::add('Nut_free', 'warning', '[CALLBACK] eqLogic introuvable (supprimé ?) : ' . $eqLogicId);
             continue;
         }

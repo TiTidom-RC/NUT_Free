@@ -39,9 +39,8 @@ try {
             throw new Exception(__('ID équipement manquant', __FILE__));
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
+        if (!$eqLogic instanceof Nut_free) {
             throw new Exception(__('Équipement introuvable', __FILE__));
         }
 
@@ -87,9 +86,8 @@ try {
             throw new Exception(__('ID équipement manquant', __FILE__));
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
+        if (!$eqLogic instanceof Nut_free) {
             throw new Exception(__('Équipement introuvable', __FILE__));
         }
 

@@ -30,7 +30,7 @@ if (!isset($argv[2])) {
 }
 
 $_logName = $argv[2];
-$_depPlugin = isset($argv[3]) ? $argv[3] : 'SSH-Manager';
+$_depPlugin = $argv[3] ?? 'SSH-Manager';
 
 switch ($argv[1]) {
     case 'depinstall':
@@ -90,7 +90,7 @@ switch ($argv[1]) {
                     try {
                         $_plugin = plugin::byId('sshmanager');
                     } catch (Exception $e) {
-                        log::add($_logName, 'debug', '[DEP-INSTALL][' . $_depPlugin . '] Attente (' . strval($num) . ') :: ' . $e->getMessage());
+                        log::add($_logName, 'debug', '[DEP-INSTALL][' . $_depPlugin . '] Attente (' . $num . ') :: ' . $e->getMessage());
                         sleep(1);
                     }
                 }

@@ -1,2 +1,50 @@
 parameters:
+    # Niveau de l'analyse, aussi utilisé par la CI (checkPHPCompat.yml)
+    level: 6
     reportUnmatchedIgnoredErrors: true
+    ignoreErrors:
+        # Méthodes que le Core déclare lui-même (cmd::execute(), eqLogic::toHtml()) : leur signature reste celle du Core
+        -
+            identifier: missingType.return
+            message: '#^Method Nut_free::toHtml\(\) has no return type specified\.$#'
+        -
+            identifier: missingType.parameter
+            message: '#^Method Nut_free::toHtml\(\) has parameter \$_version with no type specified\.$#'
+        -
+            identifier: return.empty
+            message: '#^Method Nut_freeCmd::execute\(\) should return bool but empty return statement found\.$#'
+        # Commentaires de type du Core inexacts : cron::byClassAndFunction() accepte un tableau d'options (il le passe
+        # à json_encode) et renvoie un objet ou rien (d'où le test is_object), getId() et getLogicalId() renvoient une
+        # chaîne (ID vide avant la première sauvegarde), setLogicalId() en reçoit une, system::fuserk() reçoit un port
+        -
+            identifier: argument.type
+            message: '#^Parameter \#3 \$_option of static method cron::byClassAndFunction\(\) expects string, array<string, int> given\.$#'
+        -
+            identifier: function.alreadyNarrowedType
+            message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
+        -
+            identifier: equal.alwaysFalse
+            message: '#^Loose comparison using == between int and '''' will always evaluate to false\.$#'
+        -
+            identifier: identical.alwaysFalse
+            message: '#^Strict comparison using === between int\|null and ''refresh'' will always evaluate to false\.$#'
+        -
+            identifier: argument.type
+            message: '#^Parameter \#1 \$_logicalId of method cmd::setLogicalId\(\) expects int, string given\.$#'
+        -
+            identifier: argument.type
+            message: '#^Parameter \#1 \$logicalId of static method Nut_free::derivedValue\(\) expects string, int\|null given\.$#'
+        -
+            identifier: argument.type
+            message: '#^Parameter \#1 \$_port of static method system::fuserk\(\) expects string, int given\.$#'
+        # La classe de SSH Manager analysée est celle du dépôt voisin (2.0) ; la version installée sur une box peut être
+        # plus ancienne, d'où ce contrôle à l'exécution
+        -
+            identifier: smaller.alwaysFalse
+            message: '#^Comparison operation "<" between 2 and 2 is always false\.$#'
+            path: core/class/Nut_free.class.php
+        # Attente de l'arrêt du démon : le fichier PID est supprimé par le démon lui-même, pendant la boucle
+        -
+            identifier: booleanAnd.rightAlwaysTrue
+            message: '#^Right side of && is always true\.$#'
+            path: core/class/Nut_free.class.php
