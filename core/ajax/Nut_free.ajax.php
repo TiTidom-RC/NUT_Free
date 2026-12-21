@@ -64,14 +64,17 @@ try {
                 throw new Exception($message);
             }
         } else {
-            // Mode SSH : découverte synchrone directement en PHP
+            // Mode SSH : découverte synchrone directement en PHP. Le motif (en anglais, comme celui du démon en mode NUT)
+            // est gardé pour la page de l'équipement, qui l'affiche après sa propre phrase traduite
             try {
                 $eqLogic->discoverSSH();
             } catch (\Throwable $e) {
+                $reason = Nut_free::maskSecrets($e->getMessage());
+                log::add('Nut_free', 'warning', '[' . $eqLogic->getName() . '][discoverSSH] Synchronization failed: ' . $reason);
                 $eqLogic->setConfiguration('discover_status', 'error');
-                $eqLogic->setConfiguration('discover_error', $e->getMessage());
+                $eqLogic->setConfiguration('discover_error', $reason);
                 $eqLogic->save();
-                throw $e;
+                throw new Exception(sprintf(__('Synchronisation impossible : %s', __FILE__), $reason));
             }
         }
 
@@ -96,7 +99,7 @@ try {
         ajax::success(__('ok', __FILE__));
     }
 
-    throw new Exception(__('Action inconnue : ' . init('action'), __FILE__));
+    throw new Exception(sprintf(__('Action inconnue : %s', __FILE__), init('action')));
 
 } catch (\Throwable $e) {
     ajax::error($e->getMessage(), $e->getCode());

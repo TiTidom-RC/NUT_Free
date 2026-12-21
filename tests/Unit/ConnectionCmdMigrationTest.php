@@ -35,7 +35,7 @@ final class ConnectionCmdMigrationTest extends NutFreeTestCase {
         $this->assertSame($id, $cmd->getId(), 'même commande : scénarios inchangés');
         $this->assertSame('Connexion', $cmd->getName());
         $this->assertFalse(is_object($eqLogic->getCmd(null, 'cnx_ssh')));
-        $this->assertCount(1, $this->logMessagesContaining('devenue « Connexion »', 'Nut_free', 'info'));
+        $this->assertCount(1, $this->logMessagesContaining('renamed to "Connexion"', 'Nut_free', 'info'));
     }
 
     public function testNameChosenByTheUserIsKept(): void {

@@ -52,14 +52,14 @@ from typing import Any
 try:
     from PyNUTClient.PyNUT import PyNUTClient, PyNUTError
 except ImportError as e:
-    print(f'[DAEMON][IMPORT] ERREUR : pynutclient introuvable :: {e}')
+    print(f'[DAEMON][IMPORT] ERROR: pynutclient not found :: {e}')
     sys.exit(1)
 
 # --- Import Jeedom lib ---
 try:
     from jeedom.jeedom import jeedom_utils, jeedom_com, jeedom_socket, JEEDOM_SOCKET_MESSAGE
 except ImportError as e:
-    print(f'[DAEMON][IMPORT] ERREUR : jeedom lib introuvable :: {e}')
+    print(f'[DAEMON][IMPORT] ERROR: jeedom lib not found :: {e}')
     sys.exit(1)
 
 # --- Import Config ---
@@ -129,11 +129,11 @@ def _resolveUpsName(device: NutDevice) -> str:
     # Auto-détection via LIST UPS
     upsList = _nutClient(device).GetUPSList()
     if not upsList:
-        raise PyNUTError('aucun onduleur déclaré sur le serveur NUT')
+        raise PyNUTError('no UPS declared on the NUT server')
     first_key = next(iter(upsList))
     upsName = first_key.decode('ascii') if isinstance(first_key, bytes) else first_key
     device.resolvedUpsName = upsName
-    logging.debug('[DAEMON][%s] UPS auto-détecté et mis en cache : %s', device.name, upsName)
+    logging.debug('[DAEMON][%s] UPS auto-detected and cached: %s', device.name, upsName)
     return device.resolvedUpsName
 
 
@@ -152,13 +152,13 @@ def _reportConnection(device: NutDevice, error: str | None) -> None:
         device.connectionOk = ok
     if previous == ok:
         if not ok:
-            logging.debug('[DAEMON][%s] Communication avec l\'onduleur toujours perdue :: %s', device.name, error)
+            logging.debug('[DAEMON][%s] Communication with the UPS still lost :: %s', device.name, error)
         return
     if not ok:
-        logging.error('[DAEMON][%s] Communication perdue avec l\'onduleur (%s:%d) :: %s',
+        logging.error('[DAEMON][%s] Communication with the UPS lost (%s:%d) :: %s',
                       device.name, device.host, device.port, error)
     elif previous is False:
-        logging.info('[DAEMON][%s] Communication avec l\'onduleur rétablie', device.name)
+        logging.info('[DAEMON][%s] Communication with the UPS restored', device.name)
     Comm.sendToJeedom.add_changes(f'update::{device.eqLogicId}', {'cnx': 'OK' if ok else 'KO'})
 
 
@@ -197,7 +197,7 @@ def _nutGetVar(host: str, port: int, upsName: str, varName: str,
     parts = line.split('"')
     if line.startswith('VAR ') and len(parts) >= 2:
         return parts[1]
-    raise PyNUTError(line or 'connexion fermée par le serveur NUT')
+    raise PyNUTError(line or 'connection closed by the NUT server')
 
 
 class SafePyNUTClient(PyNUTClient):
@@ -215,7 +215,7 @@ class SafePyNUTClient(PyNUTClient):
                 break
             chunk = self._PyNUTClient__srv_handler.recv(50)
             if not chunk:
-                raise PyNUTError('Connexion fermée par le serveur NUT')
+                raise PyNUTError('Connection closed by the NUT server')
             data += chunk
         data_end_index += len(finished_reading_data)
         if data_end_index == len(data):
@@ -262,10 +262,10 @@ def _loadNutVars() -> dict[str, Any]:
             with open(Config.NUT_VARS_PATH, 'r', encoding='utf-8') as f:
                 data: dict[str, Any] = json.load(f)
         except Exception as e:
-            logging.error('[DAEMON][NUT_VARS] Impossible de charger nut_vars.json :: %s', e)
+            logging.error('[DAEMON][NUT_VARS] Cannot load nut_vars.json :: %s', e)
             data = {'vars': {}, 'instcmds': {}}
         Config.nutVarsCache = data
-        logging.info('[DAEMON][NUT_VARS] Catalogue chargé (%d vars, %d instcmds)',
+        logging.info('[DAEMON][NUT_VARS] Catalog loaded (%d vars, %d instcmds)',
                      len(data.get('vars', {})),
                      len(data.get('instcmds', {})))
         return data
@@ -290,7 +290,7 @@ def queryDevice(device: NutDevice) -> dict[str, str]:
         results[logicalId] = value
         logging.debug('[DAEMON][%s] %s = %s', device.name, logicalId, value)
 
-    logging.info('[DAEMON][%s] %d valeur(s) collectées', device.name, len(results))
+    logging.info('[DAEMON][%s] %d value(s) collected', device.name, len(results))
     return results
 
 
@@ -350,7 +350,7 @@ def runDiscoverAll(device: NutDevice) -> None:
         raw_all = _nutClient(device).GetUPSVars(upsName) or {}
         all_vars: dict[str, str] = {_nutToStr(k): _nutToStr(v) for k, v in raw_all.items()}
     except Exception as e:
-        logging.error('[DAEMON][%s] runDiscoverAll() :: erreur GetUPSVars :: %s', device.name, e)
+        logging.error('[DAEMON][%s] runDiscoverAll() :: GetUPSVars error :: %s', device.name, e)
         Comm.sendToJeedom.send_change_immediate({
             'discover_result': {device.eqLogicId: {'error': str(e)}}
         })
@@ -363,14 +363,14 @@ def runDiscoverAll(device: NutDevice) -> None:
         raw_rw = _nutClient(device).GetRWVars(upsName) or {}
         rw_keys: set[str] = {_nutToStr(k) for k in raw_rw.keys()}
     except Exception as e:
-        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetRWVars non supporté :: %s', device.name, e)
+        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetRWVars not supported :: %s', device.name, e)
         rw_keys = set()
 
     try:
         raw_cmds = _nutClient(device).GetUPSCommands(upsName) or {}
         cmds_list: list[str] = sorted(_nutToStr(k) for k in raw_cmds.keys())
     except Exception as e:
-        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetUPSCommands non supporté :: %s', device.name, e)
+        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetUPSCommands not supported :: %s', device.name, e)
         cmds_list = []
 
     catalog = _loadNutVars()
@@ -467,23 +467,23 @@ class Loops:
     def eventsFromJeedom(cycle=0.5):
         while not myConfig.IS_ENDING:
             if not JEEDOM_SOCKET_MESSAGE.empty():
-                logging.debug('[DAEMON][SOCKET] Message reçu')
+                logging.debug('[DAEMON][SOCKET] Message received')
 
                 try:
                     message = json.loads(JEEDOM_SOCKET_MESSAGE.get().decode('utf-8'))
                 except Exception as e:
-                    logging.error('[DAEMON][SOCKET] Erreur décodage JSON :: %s', e)
+                    logging.error('[DAEMON][SOCKET] JSON decoding error :: %s', e)
                     time.sleep(cycle)
                     continue
 
                 if not isinstance(message, dict) or not secrets.compare_digest(str(message.get('apikey', '')), myConfig.apiKey):
-                    logging.error('[DAEMON][SOCKET] API key invalide, message ignoré')
+                    logging.error('[DAEMON][SOCKET] Invalid API key, message ignored')
                     time.sleep(cycle)
                     continue
 
                 try:
                     action = message.get('action', '')
-                    logging.info('[DAEMON][SOCKET] Action reçue : %s', action)
+                    logging.info('[DAEMON][SOCKET] Action received: %s', action)
 
                     if action == 'update_devices':
                         Loops._stopAllWatchers()
@@ -495,7 +495,7 @@ class Loops:
                             devices_snapshot = dict(myConfig.devices)
                         for dev in devices_snapshot.values():
                             Loops._startWatcher(dev)
-                        logging.info('[DAEMON] Liste mise à jour : %d équipement(s)', len(devices_snapshot))
+                        logging.info('[DAEMON] List updated: %d device(s)', len(devices_snapshot))
 
                     elif action == 'add_device':
                         device_data = message.get('device')
@@ -504,7 +504,7 @@ class Loops:
                             with myConfig.devicesLock:
                                 myConfig.devices[device.eqLogicId] = device
                             Loops._startWatcher(device)
-                            logging.info('[DAEMON] Équipement ajouté/mis à jour : %s (id=%s) host=%s:%d',
+                            logging.info('[DAEMON] Device added/updated: %s (id=%s) host=%s:%d',
                                          device.name, device.eqLogicId, device.host, device.port)
 
                     elif action == 'remove_device':
@@ -512,7 +512,7 @@ class Loops:
                         Loops._stopWatcher(eqLogicId)
                         with myConfig.devicesLock:
                             myConfig.devices.pop(eqLogicId, None)
-                        logging.info('[DAEMON] Équipement retiré : %s', eqLogicId)
+                        logging.info('[DAEMON] Device removed: %s', eqLogicId)
 
                     elif action == 'query_now':
                         eqLogicId = str(message.get('eqLogicId', ''))
@@ -521,7 +521,7 @@ class Loops:
                         if device:
                             threading.Thread(target=Loops._pollDevice, args=(device,), daemon=True).start()
                         else:
-                            logging.warning('[DAEMON][SOCKET] query_now : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] query_now: unknown device %s', eqLogicId)
 
                     elif action == 'instcmd':
                         eqLogicId = str(message.get('eqLogicId', ''))
@@ -529,9 +529,9 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] instcmd : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] instcmd: unknown device %s', eqLogicId)
                         elif not nutInstCmd:
-                            logging.warning('[DAEMON][SOCKET] instcmd : nutInstCmd vide')
+                            logging.warning('[DAEMON][SOCKET] instcmd: empty nutInstCmd')
                         else:
                             threading.Thread(
                                 target=runInstCmd, args=(device, nutInstCmd), daemon=True
@@ -542,7 +542,7 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] discover_all : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] discover_all: unknown device %s', eqLogicId)
                         else:
                             threading.Thread(
                                 target=runDiscoverAll, args=(device,), daemon=True
@@ -555,37 +555,37 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] setrwvar : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] setrwvar: unknown device %s', eqLogicId)
                         elif not nutRwVar:
-                            logging.warning('[DAEMON][SOCKET] setrwvar : nutRwVar vide')
+                            logging.warning('[DAEMON][SOCKET] setrwvar: empty nutRwVar')
                         else:
                             threading.Thread(
                                 target=runSetRwVar, args=(device, nutRwVar, value), daemon=True
                             ).start()
 
                     elif action == 'shutdown':
-                        logging.info('[DAEMON] Arrêt demandé via socket')
+                        logging.info('[DAEMON] Stop requested via socket')
                         shutdown()
 
                     else:
-                        logging.warning('[DAEMON][SOCKET] Action inconnue : %s', action)
+                        logging.warning('[DAEMON][SOCKET] Unknown action: %s', action)
 
                 except Exception as e:
-                    logging.error('[DAEMON][SOCKET] Erreur traitement message :: %s', e)
+                    logging.error('[DAEMON][SOCKET] Message processing error :: %s', e)
 
             time.sleep(cycle)
 
     # *** Boucle principale ***
     @staticmethod
     def mainLoop(cycle=0.5):
-        logging.info('[DAEMON][MAINLOOP] Démarrage MainLoop')
+        logging.info('[DAEMON][MAINLOOP] MainLoop start')
 
         # Thread pour les events venant de Jeedom
         threading.Thread(target=Loops.eventsFromJeedom, args=(myConfig.cycleEvent,), daemon=True).start()
 
         # Informer Jeedom que le daemon est démarré
         Comm.sendToJeedom.send_change_immediate({'daemonStarted': '1'})
-        logging.info('[DAEMON][MAINLOOP] daemonStarted envoyé à Jeedom')
+        logging.info('[DAEMON][MAINLOOP] daemonStarted sent to Jeedom')
 
         # Horloge monotone : un recul de l'heure système (synchronisation NTP) ne suspend ni relevé ni heartbeat
         lastPoll: float | None = None
@@ -609,10 +609,10 @@ class Loops:
                             target=Loops._pollDevice, args=(device,), daemon=True
                         ).start()
                 else:
-                    logging.debug('[DAEMON] Aucun équipement enregistré, polling ignoré')
+                    logging.debug('[DAEMON] No device registered, polling skipped')
             time.sleep(cycle)
 
-        logging.info('[DAEMON][MAINLOOP] MainLoop terminée')
+        logging.info('[DAEMON][MAINLOOP] MainLoop ended')
 
     # *** StatusWatcher — surveillance ups.status par équipement (upsmon-style) ***
     @staticmethod
@@ -623,7 +623,7 @@ class Loops:
         un statut laissé par une surveillance précédente : valeurs à jour dès l'ajout ou le redémarrage).
         Cycle adaptatif : cycleWatcherAlert (2s) si OB, cycleWatcher (5s) sinon.
         """
-        logging.info('[WATCHER][%s] Démarrage surveillance statut (cycle=%ss / alert=%ss)',
+        logging.info('[WATCHER][%s] Status watcher start (cycle=%ss / alert=%ss)',
                      device.name, myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
         current_cycle = myConfig.cycleWatcher
         first_poll = True
@@ -640,9 +640,9 @@ class Loops:
                 last = myConfig.deviceLastStatus.get(device.eqLogicId, '')
                 if first_poll or status != last:
                     if first_poll:
-                        logging.info('[WATCHER][%s] Statut initial : %s', device.name, status)
+                        logging.info('[WATCHER][%s] Initial status: %s', device.name, status)
                     else:
-                        logging.info('[WATCHER][%s] Changement statut : \'%s\' → \'%s\'',
+                        logging.info('[WATCHER][%s] Status change: \'%s\' → \'%s\'',
                                      device.name, last, status)
                     threading.Thread(
                         target=Loops._pollDevice, args=(device,), daemon=True
@@ -657,7 +657,7 @@ class Loops:
 
             stop_event.wait(current_cycle)
 
-        logging.info('[WATCHER][%s] Arrêt surveillance statut', device.name)
+        logging.info('[WATCHER][%s] Status watcher stop', device.name)
 
     @staticmethod
     def _startWatcher(device: NutDevice) -> None:
@@ -689,7 +689,7 @@ class Loops:
     # *** Polling d'un équipement ***
     @staticmethod
     def _pollDevice(device: NutDevice) -> None:
-        logging.debug('[DAEMON][%s] Interrogation NUT %s:%d', device.name, device.host, device.port)
+        logging.debug('[DAEMON][%s] NUT query %s:%d', device.name, device.host, device.port)
         try:
             results = queryDevice(device)
         except Exception as e:
@@ -697,7 +697,7 @@ class Loops:
             return
         _reportConnection(device, None)
         Comm.sendToJeedom.add_changes(f'update::{device.eqLogicId}', results)
-        logging.info('[DAEMON][%s] Envoi de %d valeur(s) vers Jeedom', device.name, len(results))
+        logging.info('[DAEMON][%s] Sending %d value(s) to Jeedom', device.name, len(results))
 
 
 # ---------------------------------------------------------------------------
@@ -711,7 +711,7 @@ my_jeedom_socket: Any = None
 
 
 def handler(signum=None, frame=None):
-    logging.info('[DAEMON] Signal %s reçu, arrêt en cours...', signum)
+    logging.info('[DAEMON] Signal %s received, stopping...', signum)
     shutdown()
 
 
@@ -721,28 +721,28 @@ def shutdown(exitCode: int = 0) -> None:
     suivantes), puis os._exit, qui termine le processus aussitôt, sans attendre les threads en cours (envois vers Jeedom
     jusqu'à 120 s, alors que deamon_stop n'accorde que 3 s avant SIGKILL). sys.exit n'arrêterait que le thread appelant.
     """
-    logging.info('[DAEMON] Shutdown :: Début arrêt...')
+    logging.info('[DAEMON] Shutdown :: Start...')
     myConfig.IS_ENDING = True
     try:
         Loops._stopAllWatchers()
     except Exception as e:
-        logging.error('[DAEMON] Shutdown :: Erreur arrêt des watchers :: %s', e)
+        logging.error('[DAEMON] Shutdown :: Watcher stop error :: %s', e)
     try:
         if my_jeedom_socket is not None:
             my_jeedom_socket.close()
-            logging.info('[DAEMON] Shutdown :: Socket fermé')
+            logging.info('[DAEMON] Shutdown :: Socket closed')
     except Exception as e:
-        logging.error('[DAEMON] Shutdown :: Erreur fermeture socket :: %s', e)
-    logging.debug('[DAEMON] Shutdown :: Suppression PID :: %s', myConfig.pidFile)
+        logging.error('[DAEMON] Shutdown :: Socket close error :: %s', e)
+    logging.debug('[DAEMON] Shutdown :: Removing PID :: %s', myConfig.pidFile)
     try:
         if myConfig.pidFile:
             Path(myConfig.pidFile).unlink()
-            logging.debug('[DAEMON] Shutdown :: PID supprimé')
+            logging.debug('[DAEMON] Shutdown :: PID removed')
     except FileNotFoundError:
-        logging.debug('[DAEMON] Shutdown :: PID déjà absent')
+        logging.debug('[DAEMON] Shutdown :: PID already absent')
     except Exception as e:
-        logging.error('[DAEMON] Shutdown :: Erreur suppression PID :: %s', e)
-    logging.info('[DAEMON] Shutdown :: Arrêt complet (code %d)', exitCode)
+        logging.error('[DAEMON] Shutdown :: PID removal error :: %s', e)
+    logging.info('[DAEMON] Shutdown :: Stopped (code %d)', exitCode)
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(exitCode)
@@ -754,14 +754,14 @@ def logUncaughtException(excType, excValue, excTraceback):
     if issubclass(excType, KeyboardInterrupt):
         sys.__excepthook__(excType, excValue, excTraceback)
         return
-    logging.critical('[DAEMON] Exception non interceptée', exc_info=(excType, excValue, excTraceback))
+    logging.critical('[DAEMON] Uncaught exception', exc_info=(excType, excValue, excTraceback))
 
 
 def logUncaughtThreadException(args):
     """Équivalent de logUncaughtException pour les exceptions non interceptées d'un thread."""
     if args.exc_type is SystemExit:
         return
-    logging.error('[DAEMON] Exception non interceptée dans le thread %s', args.thread.name if args.thread else '?',
+    logging.error('[DAEMON] Uncaught exception in thread %s', args.thread.name if args.thread else '?',
                   exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
 
@@ -812,19 +812,19 @@ def main() -> None:
         myConfig.cycleMain = 2.0
         myConfig.cycleComm = 1.0
         myConfig.cycleEvent = 1.0
-        logging.warning('[DAEMON] CycleFactor=0 => cycles internes réinitialisés aux valeurs par défaut')
+        logging.warning('[DAEMON] CycleFactor=0 => internal cycles reset to defaults')
     elif myConfig.cycleFactor < 0.5:
         myConfig.cycleMain = max(0.1, myConfig.cycleMain * myConfig.cycleFactor)
         myConfig.cycleComm = max(0.1, myConfig.cycleComm * myConfig.cycleFactor)
         myConfig.cycleEvent = max(0.1, myConfig.cycleEvent * myConfig.cycleFactor)
-        logging.warning('[DAEMON] CycleFactor < 0.5 => cycles internes réduits')
+        logging.warning('[DAEMON] CycleFactor < 0.5 => internal cycles reduced')
     else:
         myConfig.cycleMain = myConfig.cycleMain * myConfig.cycleFactor
         myConfig.cycleComm = myConfig.cycleComm * myConfig.cycleFactor
         myConfig.cycleEvent = myConfig.cycleEvent * myConfig.cycleFactor
 
     logging.info('[DAEMON] ==========================================')
-    logging.info('[DAEMON] Démarrage Démon NUT Free')
+    logging.info('[DAEMON] NUT Free daemon start')
     logging.info('[DAEMON] Plugin Version : %s', myConfig.pluginVersion)
     logging.info('[DAEMON] Python Version : %s', sys.version)
     logging.info('[DAEMON] Log level      : %s', myConfig.logLevel)
@@ -848,10 +848,10 @@ def main() -> None:
         my_jeedom_socket.open()
         if myConfig.pidFile:
             jeedom_utils.write_pid(myConfig.pidFile)
-            logging.info('[DAEMON] PID écrit dans %s', myConfig.pidFile)
+            logging.info('[DAEMON] PID written to %s', myConfig.pidFile)
         Loops.mainLoop(myConfig.cycleMain)
     except Exception as e:
-        logging.error('[DAEMON] Erreur fatale :: %s', e)
+        logging.error('[DAEMON] Fatal error :: %s', e)
         logging.debug(traceback.format_exc())
         shutdown(1)
     shutdown()

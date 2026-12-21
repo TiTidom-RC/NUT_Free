@@ -22,6 +22,18 @@
 - Les logs sont partagés pour le support : la clé API de Jeedom et les identifiants NUT (`nutUsername`, `nutPassword`) n'y sont jamais écrits. `Nut_free::maskSecrets()` (PHP) et `maskSecrets()` / `SecretMaskFilter` (`resources/nutfreed/jeedom/jeedom.py`, posé sur tout le log du démon) appliquent les mêmes règles : une nouvelle donnée sensible s'ajoute des deux côtés.
 - En mode SSH, les identifiants NUT passent à SSH Manager comme secrets (`Nut_free::nutAuthSSH()`, paramètre `secrets` de `sshmanager::executeCmds`) : la commande journalisée par SSH Manager garde les mots-clés `#nutuser#` et `#nutpassword#`.
 
+## Langue des messages
+
+Le plugin est international : seule l'interface est traduite ; le journal est en anglais, court et technique, pour se retrouver tel quel dans le code.
+
+| Texte | Langue |
+| --- | --- |
+| **Interface** : pages et fenêtres (`{{…}}`), noms des commandes créées, refus d'une sauvegarde (`preSave()`), erreurs renvoyées aux pages (`core/ajax`), erreur d'une commande lancée depuis le dashboard ou un scénario (`Nut_freeCmd::execute()`), centre de messages (`message::add`) | traduit : texte source en français, `__('…', __FILE__)` |
+| **Journal** : `log::add` à tous les niveaux (`install.php`, `Nut_freecli.php` et `jeeNut_free.php` compris), log du démon, motifs renvoyés par les fonctions de diagnostic (`sshFailure()`, `sshManagerMissing()`) et message d'une exception levée par la classe | anglais, jamais traduit |
+| **Textes externes** : serveur NUT, système, SSH Manager, Core, sortie de la commande | jamais traduits ni reformulés, cités tels quels |
+
+Une même erreur a donc deux textes, un par lecteur : la classe écrit le motif en anglais ; le point d'entrée de l'interface l'affiche dans sa propre phrase traduite, en détail (`Nut_freeCmd::runActionSSH()`, action `discoverAll` de `core/ajax`). Chaque phrase traduite est écrite en clair dans un `__('…')` : l'outil de traduction ne relève que les textes littéraux.
+
 ## JavaScript
 
 - Écouteurs posés sur un élément qui survit à la navigation (`document`, `document.body`, `window`, une fenêtre `jeeDialog`) : mécanisme du Core, avec une fonction nommée préfixée par l'identifiant du plugin, `document.body.unRegisterEvent('click', 'nutFreePageClick').registerEvent('click', function nutFreePageClick(event) { … })`. Le Core les retire au changement de page, et le retrait par nom évite les doublons quand le script est réexécuté. Jamais de garde `window._…Attached`, ni de fonction rangée sur `window`. Pont jQuery : espace de noms, `$('body').off('evt.nutFreeBridge').on('evt.nutFreeBridge', …)`.

@@ -304,7 +304,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
 if (class_exists('sshmanager')) {
     include_file('desktop', 'sshmanager.helper', 'js', 'sshmanager');
 } else {
-    log::add('Nut_free', 'debug', '[PLUGIN] sshmanager.helper.js non chargé (plugin SSH-Manager non installé)');
+    log::add('Nut_free', 'debug', '[PLUGIN] sshmanager.helper.js not loaded (SSH Manager plugin not installed)');
 }
 ?>
 <?php include_file('desktop', 'Nut_free', 'js', 'Nut_free'); ?>

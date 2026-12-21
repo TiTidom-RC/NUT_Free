@@ -17,13 +17,13 @@ final class UpsNameTest extends NutFreeTestCase {
     public function testFirstOfSeveralUpsAndTheOthersInTheLog(): void {
         $this->assertSame('ups1', \Nut_free::upsFromList("\nups1\n  ups2 \nups3\n", 'onduleur'));
         $this->assertSame(
-            ['[onduleur] 3 onduleurs sur le serveur NUT (ups1, ups2, ups3) : ups1 utilisé ; pour en choisir un autre, désactivez l\'auto-détection et saisissez son nom'],
+            ['[onduleur] 3 UPS on the NUT server (ups1, ups2, ups3): using ups1; to choose another one, disable auto-detection and enter its name'],
             $this->logMessages('Nut_free', 'info')
         );
     }
 
     public function testNoUps(): void {
-        $this->expectExceptionMessage('aucun onduleur déclaré sur le serveur NUT');
+        $this->expectExceptionMessage('no UPS declared on the NUT server');
         \Nut_free::upsFromList(" \n", 'onduleur');
     }
 

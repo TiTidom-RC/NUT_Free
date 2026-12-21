@@ -42,14 +42,14 @@ final class SshCommandTest extends NutFreeTestCase {
     public function testMissingNutToolIsAnInfo(): void {
         $this->assertSame('', $this->listNutSSH('upsrw', 'nutfree-outil-absent ups'));
 
-        $this->assertSame(['[onduleur de test] nutfree-outil-absent absent du serveur NUT : variables non disponibles'], $this->logMessages('Nut_free', 'info'));
+        $this->assertSame(['[onduleur de test] nutfree-outil-absent not found on the NUT server: variables not available'], $this->logMessages('Nut_free', 'info'));
         $this->assertSame([], $this->logMessages('Nut_free', 'warning'));
     }
 
     public function testFailedListIsAWarning(): void {
         $this->assertSame('', $this->listNutSSH('upsrw', 'sh -c "echo Error: Unknown UPS >&2; exit 1"'));
 
-        $this->assertSame(['[onduleur de test] sh erreur : code de retour 1 : Error: Unknown UPS'], $this->logMessages('Nut_free', 'warning'));
+        $this->assertSame(['[onduleur de test] sh failed: exit code 1 (stderr: Error: Unknown UPS)'], $this->logMessages('Nut_free', 'warning'));
     }
 
     public function testQuotedValueReachesTheCommandUnchanged(): void {

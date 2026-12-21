@@ -43,10 +43,10 @@ class ConnectionStateTest(unittest.TestCase):
         errors = [r for r in logs.records if r.levelname == 'ERROR']
         infos = [r for r in logs.records if r.levelname == 'INFO']
         self.assertEqual(len(errors), 1, 'une seule erreur pour dix échecs')
-        self.assertIn('Communication perdue', errors[0].getMessage())
+        self.assertIn('Communication with the UPS lost', errors[0].getMessage())
         self.assertIn('Connection refused', errors[0].getMessage())
         self.assertEqual(len(infos), 1)
-        self.assertIn('rétablie', infos[0].getMessage())
+        self.assertIn('restored', infos[0].getMessage())
         self.assertEqual(self.sentStates(), ['OK', 'KO', 'OK'])
         self.assertEqual(self.send.add_changes.call_args_list[0].args[0], 'update::566')
 

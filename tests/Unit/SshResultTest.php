@@ -21,17 +21,17 @@ final class SshResultTest extends NutFreeTestCase {
     public function testFailureGivesTheExitStatusAndTheErrorWithoutInitSsl(): void {
         $result = self::commandResult(\sshmanager_commandStatus::Completed, '', self::INIT_SSL . "Error: Unknown UPS\n", 1);
 
-        $this->assertSame('code de retour 1 : Error: Unknown UPS', \Nut_free::sshFailure($result));
-        $this->expectExceptionMessage('code de retour 1 : Error: Unknown UPS');
+        $this->assertSame('exit code 1 (stderr: Error: Unknown UPS)', \Nut_free::sshFailure($result));
+        $this->expectExceptionMessage('exit code 1 (stderr: Error: Unknown UPS)');
         \Nut_free::sshOutput($result);
     }
 
     public function testFailureReasons(): void {
-        $this->assertSame('délai dépassé', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::TimedOut, '', '', null)));
-        $this->assertSame('connexion perdue', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::ConnectionLost, '', '', null)));
-        $this->assertSame('commande refusée par SSH Manager', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Rejected, '', '', null)));
-        $this->assertSame('terminée sans code de retour', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Completed, '', '', null)));
-        $this->assertSame('code de retour 127 : sh: upsrw: command not found', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Completed, '', "sh: upsrw: command not found\n", 127)));
+        $this->assertSame('timed out', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::TimedOut, '', '', null)));
+        $this->assertSame('connection lost', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::ConnectionLost, '', '', null)));
+        $this->assertSame('rejected by SSH Manager', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Rejected, '', '', null)));
+        $this->assertSame('ended without exit code', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Completed, '', '', null)));
+        $this->assertSame('exit code 127 (stderr: sh: upsrw: command not found)', \Nut_free::sshFailure(self::commandResult(\sshmanager_commandStatus::Completed, '', "sh: upsrw: command not found\n", 127)));
     }
 
     public function testErrorOutputOnOneLine(): void {
@@ -51,7 +51,7 @@ final class SshResultTest extends NutFreeTestCase {
     public function testFailedActionIsAnError(): void {
         $actionResult = new \ReflectionMethod(\Nut_freeCmd::class, 'actionResult');
 
-        $this->expectExceptionMessage('code de retour 1 : Error: Access denied');
+        $this->expectExceptionMessage('exit code 1 (stderr: Error: Access denied)');
         $actionResult->invoke(null, self::commandResult(\sshmanager_commandStatus::Completed, '', self::INIT_SSL . "Error: Access denied\n", 1));
     }
 }

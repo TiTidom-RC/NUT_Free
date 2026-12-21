@@ -30,6 +30,6 @@ final class CycleSettingTest extends NutFreeTestCase {
         foreach (['0', '0,5', '-1', 'abc'] as $value) {
             $this->assertSame(5.0, self::cycle($value), $value);
         }
-        $this->assertSame('[DAEMON] cycleWatcher invalide (0,5, minimum 1 s) : 5 s utilisé', $this->logMessages('Nut_free', 'warning')[1]);
+        $this->assertSame('[DAEMON] cycleWatcher invalid (0,5, minimum 1 s): using 5 s', $this->logMessages('Nut_free', 'warning')[1]);
     }
 }

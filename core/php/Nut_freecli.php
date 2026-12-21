@@ -54,57 +54,55 @@ switch ($argv[1]) {
         }
 
         if (is_object($_plugin)) {
-            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin déjà installé');
+            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin already installed');
             if (!$_plugin->isActive()) {
-                log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin non activé');
+                log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin not enabled');
                 activateSSHManager($_plugin, $_logName, $_depPlugin);
             } else {
-                log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin actif');
+                log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin enabled');
             }
             // Installé mais antérieur à la 2.0 : mis à jour comme il serait installé
             $_missing = Nut_free::sshManagerMissing();
             if ($_missing !== null) {
                 log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_missing);
                 if ($_isPublished) {
-                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Mise à jour version :: ' . $_sourceLabel);
-                    if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, $_depPlugin, 'mis à jour')) {
-                        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin mis à jour');
+                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Updating, version :: ' . $_sourceLabel);
+                    if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, $_depPlugin, true)) {
+                        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin updated');
                     }
                 } else {
-                    $_notUpdated = 'SSH-Manager doit être mis à jour (version 2.0 minimum) : NUT Free est installé depuis la branche ' . $_sourceLabel . ', mettez SSH-Manager à jour depuis la branche de votre choix pour utiliser le mode SSH';
-                    log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_notUpdated);
-                    message::add('Nut_free', $_notUpdated);
+                    log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] SSH Manager must be updated (2.0 or later) for SSH mode: NUT Free is installed from branch ' . $_sourceLabel . ', update SSH Manager from the branch of your choice');
+                    message::add('Nut_free', sprintf(__('SSH-Manager doit être mis à jour (version 2.0 minimum) : NUT Free est installé depuis la branche %s, mettez SSH-Manager à jour depuis la branche de votre choix pour utiliser le mode SSH', __FILE__), $_sourceLabel));
                 }
             }
         } elseif (!$_isPublished) {
-            $_notInstalled = 'SSH-Manager n\'est pas installé : NUT Free est installé depuis la branche ' . $_sourceLabel . ', installez SSH-Manager (version 2.0 minimum) depuis la branche de votre choix pour utiliser le mode SSH';
-            log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_notInstalled);
-            message::add('Nut_free', $_notInstalled);
+            log::add($_logName, 'warning', '[DEP-INSTALL][' . $_depPlugin . '] SSH Manager not installed: NUT Free is installed from branch ' . $_sourceLabel . ', install SSH Manager (2.0 or later) from the branch of your choice for SSH mode');
+            message::add('Nut_free', sprintf(__('SSH-Manager n\'est pas installé : NUT Free est installé depuis la branche %s, installez SSH-Manager (version 2.0 minimum) depuis la branche de votre choix pour utiliser le mode SSH', __FILE__), $_sourceLabel));
         } else {
-            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Lancement de l\'installation');
-            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installation version :: ' . $_sourceLabel);
-            if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, $_depPlugin, 'installé')) {
+            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installing');
+            log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Installing version :: ' . $_sourceLabel);
+            if (installSSHManager($_pluginSource, $_sourceType, $_sourceVersion, $_logName, $_depPlugin, false)) {
                 // Attente de confirmation d'installation (max 30 secondes)
                 $_plugin = null;
                 for ($num = 30; $num > 0 && !is_object($_plugin); $num--) {
                     try {
                         $_plugin = plugin::byId('sshmanager');
                     } catch (Exception $e) {
-                        log::add($_logName, 'debug', '[DEP-INSTALL][' . $_depPlugin . '] Attente (' . $num . ') :: ' . $e->getMessage());
+                        log::add($_logName, 'debug', '[DEP-INSTALL][' . $_depPlugin . '] Waiting (' . $num . ') :: ' . $e->getMessage());
                         sleep(1);
                     }
                 }
                 if (!is_object($_plugin)) {
-                    log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin non installé !');
+                    log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin could not be installed');
                 } else {
-                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin installé');
+                    log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin installed');
                     if (activateSSHManager($_plugin, $_logName, $_depPlugin)) {
                         jeedom::cleanFileSystemRight();
                     }
                 }
             }
         }
-        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Vérification terminée');
+        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Check complete');
         break;
 
     default:
@@ -123,10 +121,10 @@ function help(): void {
  * Installe ou met à jour SSH-Manager depuis la même source et la même branche que NUT Free. Un échec est journalisé
  * en erreur et signalé dans le centre de messages.
  *
- * @param string $_action « installé » ou « mis à jour », pour le message d'échec
+ * @param bool $_isUpdate mise à jour (true) ou installation (false), pour le message d'échec
  * @return bool réussite
  */
-function installSSHManager(update $_pluginSource, string $_sourceType, string $_sourceVersion, string $_logName, string $_depPlugin, string $_action): bool {
+function installSSHManager(update $_pluginSource, string $_sourceType, string $_sourceVersion, string $_logName, string $_depPlugin, bool $_isUpdate): bool {
     try {
         $_pluginToInstall = update::byLogicalId('sshmanager');
         if (!is_object($_pluginToInstall)) {
@@ -145,9 +143,9 @@ function installSSHManager(update $_pluginSource, string $_sourceType, string $_
         $_pluginToInstall->doUpdate();
         return true;
     } catch (\Throwable $e) {
-        $_failure = 'SSH-Manager n\'a pas pu être ' . $_action . ' : ' . Nut_free::maskSecrets($e->getMessage());
-        log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] ' . $_failure);
-        message::add('Nut_free', $_failure);
+        $_error = Nut_free::maskSecrets($e->getMessage());
+        log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] SSH Manager could not be ' . ($_isUpdate ? 'updated' : 'installed') . ' (error: ' . $_error . ')');
+        message::add('Nut_free', sprintf($_isUpdate ? __('SSH-Manager n\'a pas pu être mis à jour : %s', __FILE__) : __('SSH-Manager n\'a pas pu être installé : %s', __FILE__), $_error));
         return false;
     }
 }
@@ -160,10 +158,10 @@ function installSSHManager(update $_pluginSource, string $_sourceType, string $_
 function activateSSHManager(plugin $_plugin, string $_logName, string $_depPlugin): bool {
     try {
         $_plugin->setIsEnable(1, true, true);
-        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin activé');
+        log::add($_logName, 'info', '[DEP-INSTALL][' . $_depPlugin . '] Plugin now enabled');
         return true;
     } catch (\Throwable $e) {
-        log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin non activé : ' . Nut_free::maskSecrets($e->getMessage()));
+        log::add($_logName, 'error', '[DEP-INSTALL][' . $_depPlugin . '] Plugin could not be enabled (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
         return false;
     }
 }

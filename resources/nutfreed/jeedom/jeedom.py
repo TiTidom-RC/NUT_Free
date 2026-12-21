@@ -296,7 +296,7 @@ class jeedom_socket_handler(StreamRequestHandler):
         try:
             lg = self.rfile.readline()
         except OSError as error:
-            logging.warning("[DAEMON][HANDLER] Message non reçu de [%s:%d], connexion fermée :: %s",
+            logging.warning("[DAEMON][HANDLER] No message received from [%s:%d], connection closed :: %s",
                             self.client_address[0], self.client_address[1], error)
             return
         try:
@@ -308,7 +308,7 @@ class jeedom_socket_handler(StreamRequestHandler):
             logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", str(lg.strip()))
             return
         if not isinstance(msg, dict):
-            logging.error("[DAEMON][HANDLER] Message ignoré : objet JSON attendu")
+            logging.error("[DAEMON][HANDLER] Message ignored: JSON object expected")
             return
         JEEDOM_SOCKET_MESSAGE.put(lg)
         logging.debug("[DAEMON][HANDLER] Client disconnected from [%s:%d]", self.client_address[0], self.client_address[1])
@@ -322,7 +322,7 @@ class jeedom_socket_server(TCPServer):
 
     def handle_error(self, request, client_address):
         """ Erreur imprévue sur une connexion (fermée ensuite par socketserver) : écrite dans le log du démon, le serveur continue """
-        logging.error("[DAEMON][SOCKET] Erreur sur la connexion de [%s:%d] :: %s", client_address[0], client_address[1], traceback.format_exc())
+        logging.error("[DAEMON][SOCKET] Connection error from [%s:%d] :: %s", client_address[0], client_address[1], traceback.format_exc())
 
 
 class jeedom_socket:

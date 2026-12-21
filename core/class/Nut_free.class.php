@@ -49,7 +49,7 @@ class Nut_free extends eqLogic {
         if ($maxDelay > 0) {
             $delay = rand(0, min($maxDelay, 30));
             if ($delay > 0) {
-                log::add('Nut_free', 'debug', '[' . $eqLogic->getName() . '][PULLSSH] Décalage de ' . $delay . ' s');
+                log::add('Nut_free', 'debug', '[' . $eqLogic->getName() . '][PULLSSH] Delay of ' . $delay . ' s');
                 sleep($delay);
             }
         }
@@ -57,7 +57,7 @@ class Nut_free extends eqLogic {
             $eqLogic->getInfosSSH();
             $eqLogic->refreshWidget();
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '][PULLSSH] Relevé en échec : ' . $e->getMessage());
+            log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '][PULLSSH] Collection failed (error: ' . self::maskSecrets($e->getMessage()) . ')');
         }
     }
 
@@ -71,7 +71,7 @@ class Nut_free extends eqLogic {
         if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
             if (is_object($cron)) {
                 $cron->remove();
-                log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] Tâche du relevé SSH supprimée');
+                log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] SSH collection task removed');
             }
             return;
         }
@@ -90,7 +90,7 @@ class Nut_free extends eqLogic {
         $cron->setSchedule($schedule);
         $cron->setTimeout(self::pollingTimeout($schedule));
         $cron->save();
-        log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] Tâche du relevé SSH : ' . $schedule . ($this->getIsEnable() ? '' : ' (désactivée)') . ', délai maximal ' . $cron->getTimeout() . ' min');
+        log::add('Nut_free', 'debug', '[' . $this->getName() . '][CRON] SSH collection task: ' . $schedule . ($this->getIsEnable() ? '' : ' (disabled)') . ', timeout ' . $cron->getTimeout() . ' min');
     }
 
     /**
@@ -213,7 +213,7 @@ class Nut_free extends eqLogic {
 	/**
 	 * SSH-Manager 2.0 manquant alors qu'au moins un équipement actif est en mode SSH (dépendance de ce mode seulement).
 	 *
-	 * @return string|null motif traduit (voir sshManagerMissing), sinon null
+	 * @return string|null motif (journal, en anglais ; voir sshManagerMissing), sinon null
 	 */
 	public static function sshDependencyMissing(): ?string {
 		foreach (eqLogic::byType(__CLASS__) as $eqLogic) {
@@ -227,20 +227,20 @@ class Nut_free extends eqLogic {
 	/**
 	 * SSH Manager 2.0 installé et activé, nécessaire au mode SSH.
 	 *
-	 * @return string|null motif traduit s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
+	 * @return string|null motif (journal, en anglais) s'il manque (absent, non activé, version antérieure à la 2.0), sinon null
 	 */
 	public static function sshManagerMissing(): ?string {
 		try {
 			$plugin = plugin::byId('sshmanager');
 		} catch (\Throwable) {
-			return __('Plugin SSH-Manager introuvable : il est nécessaire au mode SSH', __FILE__);
+			return 'SSH Manager plugin not installed (required for SSH mode)';
 		}
 		if (!$plugin->isActive()) {
-			return __('Plugin SSH-Manager non activé : il est nécessaire au mode SSH', __FILE__);
+			return 'SSH Manager plugin not enabled (required for SSH mode)';
 		}
 		// Version des méthodes publiques de SSH Manager (contrat), absente avant la 2.0
 		if (!class_exists('sshmanager') || !defined('sshmanager::VERSION') || sshmanager::VERSION < 2) {
-			return sprintf(__('SSH-Manager 2.0 minimum est nécessaire au mode SSH (version installée : %s)', __FILE__), config::byKey('pluginVersion', 'sshmanager', 'N/A'));
+			return sprintf('SSH Manager 2.0 or later required for SSH mode (installed version: %s)', config::byKey('pluginVersion', 'sshmanager', 'N/A'));
 		}
 		return null;
 	}
@@ -250,14 +250,14 @@ class Nut_free extends eqLogic {
 		$pythonDepNum = 0;
 		try {
 			if (!file_exists(__DIR__ . '/../../resources/requirements.txt')) {
-				log::add('Nut_free', 'error', '[Python-Dep] Fichier requirements.txt manquant');
+				log::add('Nut_free', 'error', '[Python-Dep] requirements.txt file missing');
 				config::save('pythonDepString', $pythonDepString, 'Nut_free');
 				config::save('pythonDepNum', $pythonDepNum, 'Nut_free');
 				return false;
 			}
 			$data = file_get_contents(__DIR__ . '/../../resources/requirements.txt');
 			if (!is_string($data)) {
-				log::add('Nut_free', 'error', '[Python-Dep] Impossible de lire le fichier requirements.txt');
+				log::add('Nut_free', 'error', '[Python-Dep] Cannot read requirements.txt');
 				config::save('pythonDepString', $pythonDepString, 'Nut_free');
 				config::save('pythonDepNum', $pythonDepNum, 'Nut_free');
 				return false;
@@ -284,7 +284,7 @@ class Nut_free extends eqLogic {
 				$pythonVersion = exec(system::getCmdSudo() . self::VENV_PYTHON . " --version | awk '{ print $2 }'") ?: '0.0.0';
 				config::save('pythonVersion', $pythonVersion, 'Nut_free');
 			} else {
-				log::add('Nut_free', 'error', '[Python-Version] Python venv introuvable :: ' . self::VENV_PYTHON);
+				log::add('Nut_free', 'error', '[Python-Version] Python venv not found :: ' . self::VENV_PYTHON);
 			}
 		} catch (\Throwable $e) {
 			log::add('Nut_free', 'error', '[Python-Version] Exception :: ' . $e->getMessage());
@@ -439,7 +439,7 @@ class Nut_free extends eqLogic {
 		}
 		$value = str_replace(',', '.', $raw);
 		if (!is_numeric($value) || (float) $value < $minimum) {
-			log::add('Nut_free', 'warning', '[DAEMON] ' . $key . ' invalide (' . $raw . ', minimum ' . $minimum . ' s) : ' . $default . ' s utilisé');
+			log::add('Nut_free', 'warning', '[DAEMON] ' . $key . ' invalid (' . $raw . ', minimum ' . $minimum . ' s): using ' . $default . ' s');
 			return $default;
 		}
 		return (float) $value;
@@ -508,7 +508,7 @@ class Nut_free extends eqLogic {
 				try {
 					$cmd->save();
 				} catch (\Throwable $th) {
-					log::add('Nut_free', 'error', '[createCmd] Erreur sauvegarde commande ' . $logicalId . ' : ' . $th->getMessage());
+					log::add('Nut_free', 'error', '[createCmd] Cannot save command ' . $logicalId . ' (error: ' . self::maskSecrets($th->getMessage()) . ')');
 				}
 				$order++;
 			}
@@ -567,7 +567,7 @@ class Nut_free extends eqLogic {
 					$cmd->event($value);
 				}
 			} catch (\Throwable $th) {
-				log::add('Nut_free', 'error', '[createDynamicCmd] Erreur sauvegarde ' . $logicalId . ' : ' . $th->getMessage());
+				log::add('Nut_free', 'error', '[createDynamicCmd] Cannot save ' . $logicalId . ' (error: ' . self::maskSecrets($th->getMessage()) . ')');
 			}
 		};
 
@@ -633,7 +633,7 @@ class Nut_free extends eqLogic {
 			try {
 				$cmdRw->save();
 			} catch (\Throwable $th) {
-				log::add('Nut_free', 'error', '[createDynamicCmd] Erreur sauvegarde rw ' . $setId . ' : ' . $th->getMessage());
+				log::add('Nut_free', 'error', '[createDynamicCmd] Cannot save rw ' . $setId . ' (error: ' . self::maskSecrets($th->getMessage()) . ')');
 			}
 		}
 
@@ -674,7 +674,7 @@ class Nut_free extends eqLogic {
 			try {
 				$cmd->save();
 			} catch (\Throwable $th) {
-				log::add('Nut_free', 'error', '[createDynamicCmd] Erreur sauvegarde instcmd ' . $logicalId . ' : ' . $th->getMessage());
+				log::add('Nut_free', 'error', '[createDynamicCmd] Cannot save instcmd ' . $logicalId . ' (error: ' . self::maskSecrets($th->getMessage()) . ')');
 			}
 		}
 
@@ -700,14 +700,14 @@ class Nut_free extends eqLogic {
 					$cmd->remove();
 					$count++;
 				} catch (\Throwable $th) {
-					log::add('Nut_free', 'error', '[cleanDynamicCmds] Erreur suppression ' . $cmd->getLogicalId() . ' : ' . $th->getMessage());
+					log::add('Nut_free', 'error', '[cleanDynamicCmds] Cannot remove ' . $cmd->getLogicalId() . ' (error: ' . self::maskSecrets($th->getMessage()) . ')');
 				}
 			}
 		}
 		$this->setConfiguration('discover_status', '');
 		$this->setConfiguration('discover_error', '');
 		$this->save();
-		log::add('Nut_free', 'info', '[cleanDynamicCmds] ' . $count . ' commandes dynamiques supprimées pour eqLogic ' . $this->getId());
+		log::add('Nut_free', 'info', '[cleanDynamicCmds] ' . $count . ' dynamic commands removed for eqLogic ' . $this->getId());
 	}
 
 	/*
@@ -876,20 +876,18 @@ class Nut_free extends eqLogic {
     }
 
     /**
-     * Motif lisible d'une commande qui ne s'est pas terminée avec le code 0 : état ou code de retour, puis sortie
+     * Motif (journal, en anglais) d'une commande qui ne s'est pas terminée avec le code 0 : état ou code de retour, puis sortie
      * d'erreur, sans la ligne « Init SSL without certificate database » que certains clients NUT écrivent toujours.
      */
     public static function sshFailure(sshmanager_commandResult $result): string {
         $reason = match ($result->status) {
-            sshmanager_commandStatus::TimedOut => __('délai dépassé', __FILE__),
-            sshmanager_commandStatus::ConnectionLost => __('connexion perdue', __FILE__),
-            sshmanager_commandStatus::Rejected => __('commande refusée par SSH Manager', __FILE__),
-            default => $result->exitStatus === null
-                ? __('terminée sans code de retour', __FILE__)
-                : __('code de retour', __FILE__) . ' ' . $result->exitStatus,
+            sshmanager_commandStatus::TimedOut => 'timed out',
+            sshmanager_commandStatus::ConnectionLost => 'connection lost',
+            sshmanager_commandStatus::Rejected => 'rejected by SSH Manager',
+            default => $result->exitStatus === null ? 'ended without exit code' : 'exit code ' . $result->exitStatus,
         };
         $stderr = self::nutErrorOutput($result);
-        return $stderr === '' ? $reason : $reason . ' : ' . $stderr;
+        return $stderr === '' ? $reason : $reason . ' (stderr: ' . $stderr . ')';
     }
 
     /**
@@ -914,17 +912,17 @@ class Nut_free extends eqLogic {
         try {
             $result = $this->runSSH($sshHostId, $label, $command, $secrets);
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' erreur : ' . $e->getMessage());
+            log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' failed: ' . self::maskSecrets($e->getMessage()));
             return '';
         }
         if ($result->isSuccess()) {
             return trim($result->output);
         }
         if ($result->status === sshmanager_commandStatus::Completed && $result->exitStatus === 127) {
-            log::add('Nut_free', 'info', '[' . $equipment . '] ' . $tool . ' absent du serveur NUT : ' . $what . ' non disponibles');
+            log::add('Nut_free', 'info', '[' . $equipment . '] ' . $tool . ' not found on the NUT server: ' . $what . ' not available');
             return '';
         }
-        log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' erreur : ' . self::sshFailure($result));
+        log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $tool . ' failed: ' . self::sshFailure($result));
         return '';
     }
 
@@ -951,7 +949,7 @@ class Nut_free extends eqLogic {
             // Refusé à la sauvegarde (preSave) : ne vient que d'une configuration antérieure
             $ups = trim($this->getConfiguration('ups', ''));
             if ($ups === '') {
-                log::add('Nut_free', 'warning', '[' . $equipment . '] Champ « Nom de l\'UPS » vide (auto-détection désactivée)');
+                log::add('Nut_free', 'warning', '[' . $equipment . '] UPS name empty (auto-detection disabled)');
             }
             return $ups;
         }
@@ -963,7 +961,7 @@ class Nut_free extends eqLogic {
         try {
             $ups = $this->detectUpsSSH($sshHostId);
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] Auto-détection de l\'onduleur en échec : ' . $e->getMessage());
+            log::add('Nut_free', 'error', '[' . $equipment . '] UPS auto-detection failed: ' . self::maskSecrets($e->getMessage()));
             return '';
         }
         $this->setConfiguration('upsDetected', $ups);
@@ -991,12 +989,12 @@ class Nut_free extends eqLogic {
     public static function upsFromList(string $list, string $equipment): string {
         $names = array_values(array_filter(array_map('trim', explode("\n", $list)), fn($name) => $name !== ''));
         if ($names === []) {
-            throw new Exception(__('aucun onduleur déclaré sur le serveur NUT', __FILE__));
+            throw new Exception('no UPS declared on the NUT server');
         }
         if (count($names) > 1) {
-            log::add('Nut_free', 'info', '[' . $equipment . '] ' . sprintf(__('%d onduleurs sur le serveur NUT (%s) : %s utilisé ; pour en choisir un autre, désactivez l\'auto-détection et saisissez son nom', __FILE__), count($names), implode(', ', $names), $names[0]));
+            log::add('Nut_free', 'info', '[' . $equipment . '] ' . sprintf('%d UPS on the NUT server (%s): using %s; to choose another one, disable auto-detection and enter its name', count($names), implode(', ', $names), $names[0]));
         }
-        log::add('Nut_free', 'debug', '[' . $equipment . '] Onduleur détecté : ' . $names[0]);
+        log::add('Nut_free', 'debug', '[' . $equipment . '] UPS detected: ' . $names[0]);
         return $names[0];
     }
 
@@ -1014,13 +1012,13 @@ class Nut_free extends eqLogic {
         $equipment = $this->getName();
         $sshHostId = $this->getConfiguration('SSHHostId', '');
 
-        log::add('Nut_free', 'debug', '--- [' . $equipment . '] Début discoverSSH ---');
+        log::add('Nut_free', 'debug', '--- [' . $equipment . '] discoverSSH start ---');
 
         if (($missing = self::sshManagerMissing()) !== null) {
             throw new \Exception($missing);
         }
         if (empty($sshHostId)) {
-            throw new \Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
+            throw new \Exception('no SSH host configured');
         }
 
         // Nom de l'onduleur : la synchronisation est une action explicite, l'auto-détection interroge donc toujours le
@@ -1028,13 +1026,13 @@ class Nut_free extends eqLogic {
         if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual') {
             $ups = trim($this->getConfiguration('ups', ''));
             if ($ups === '') {
-                throw new \Exception('[' . $equipment . '] ' . __('Champ "Nom de l\'UPS" vide, synchronisation annulée', __FILE__));
+                throw new \Exception('UPS name empty (auto-detection disabled)');
             }
         } else {
             try {
                 $ups = $this->detectUpsSSH($sshHostId);
             } catch (\Throwable $e) {
-                throw new \Exception('[' . $equipment . '] ' . __('Auto-détection UPS échouée : ', __FILE__) . $e->getMessage());
+                throw new \Exception('UPS auto-detection failed: ' . $e->getMessage());
             }
             if ($ups !== trim($this->getConfiguration('upsDetected', ''))) {
                 $this->setConfiguration('upsDetected', $ups);
@@ -1049,7 +1047,7 @@ class Nut_free extends eqLogic {
         try {
             $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
-            throw new \Exception('[' . $equipment . '] upsc erreur : ' . $e->getMessage());
+            throw new \Exception('upsc failed: ' . $e->getMessage());
         }
 
         $allVars = [];
@@ -1061,7 +1059,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 2. Variables RW via upsrw (listing sans -s) ---
-        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . self::shellQuote($ups), 'variables modifiables', $authSecrets);
+        $rwVarsRaw = $this->listNutSSH($sshHostId, 'upsrw', 'upsrw' . $authArgs . ' ' . self::shellQuote($ups), 'writable variables', $authSecrets);
 
         // Parsing upsrw : récupère les noms de vars entre [crochets]
         $rwKeys = [];
@@ -1072,7 +1070,7 @@ class Nut_free extends eqLogic {
         }
 
         // --- 3. Commandes instcmd via upscmd -l ---
-        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . self::shellQuote($ups), 'commandes de l\'onduleur', $authSecrets);
+        $instCmdsRaw = $this->listNutSSH($sshHostId, 'upscmd-list', 'upscmd -l' . $authArgs . ' ' . self::shellQuote($ups), 'UPS commands', $authSecrets);
 
         // Parsing upscmd -l : "cmdname - description" (ou juste "cmdname" selon version NUT)
         $instCmdsList = [];
@@ -1166,7 +1164,7 @@ class Nut_free extends eqLogic {
         $equipment = $this->getName();
         $sshHostId = $this->getConfiguration('SSHHostId', '');
 
-        log::add('Nut_free', 'debug', '--- [' . $equipment . '] Début collecte NUT via SSH ---');
+        log::add('Nut_free', 'debug', '--- [' . $equipment . '] SSH collection start ---');
 
         // --- Vérification SSH-Manager ---
         if (($missing = self::sshManagerMissing()) !== null) {
@@ -1175,7 +1173,7 @@ class Nut_free extends eqLogic {
         }
         // Refusé à la sauvegarde (preSave) : ne vient que d'une configuration antérieure
         if (empty($sshHostId)) {
-            log::add('Nut_free', 'warning', '[' . $equipment . '] Aucun hôte SSH choisi : relevé impossible');
+            log::add('Nut_free', 'warning', '[' . $equipment . '] No SSH host selected: collection not possible');
             return;
         }
 
@@ -1186,7 +1184,7 @@ class Nut_free extends eqLogic {
         try {
             $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] upsc erreur : ' . $e->getMessage());
+            log::add('Nut_free', 'error', '[' . $equipment . '] upsc failed: ' . self::maskSecrets($e->getMessage()));
             $cnxCmd = $this->getCmd('info', 'cnx');
             if (is_object($cnxCmd)) {
                 $cnxCmd->event('KO');
@@ -1202,7 +1200,7 @@ class Nut_free extends eqLogic {
             [$varName, $varValue] = explode(':', $line, 2);
             $nutData[trim($varName)] = trim($varValue);
         }
-        log::add('Nut_free', 'debug', '[' . $equipment . '] ' . count($nutData) . ' variable(s) reçues via upsc');
+        log::add('Nut_free', 'debug', '[' . $equipment . '] ' . count($nutData) . ' variable(s) received from upsc');
 
         // --- Distribution aux commandes Jeedom ---
         // On part des variables reçues par l'UPS (source de vérité), on cherche la commande
@@ -1249,7 +1247,7 @@ class Nut_free extends eqLogic {
 
             $result = Nut_free::derivedValue($cmd->getLogicalId(), (string) $logicalIdMap[$derivedFrom]);
 
-            log::add('Nut_free', 'debug', '[' . $equipment . '] ' . $cmd->getName() . ' : ' . $result . ' (dérivé de ' . $derivedFrom . ')');
+            log::add('Nut_free', 'debug', '[' . $equipment . '] ' . $cmd->getName() . ' : ' . $result . ' (derived from ' . $derivedFrom . ')');
             $cmd->event($result);
         }
 
@@ -1259,7 +1257,7 @@ class Nut_free extends eqLogic {
             $cnxCmd->event('OK');
         }
 
-        log::add('Nut_free', 'debug', '--- [' . $equipment . '] Fin collecte NUT ---');
+        log::add('Nut_free', 'debug', '--- [' . $equipment . '] SSH collection end ---');
     }
 
     /**
@@ -1282,7 +1280,7 @@ class Nut_free extends eqLogic {
     public static function deamon_start(): bool {
         $daemonInfo = self::deamon_info();
         if ($daemonInfo['state'] === 'ok') {
-            log::add('Nut_free', 'info', '[DAEMON] Déjà en cours d\'exécution, arrêt préalable');
+            log::add('Nut_free', 'info', '[DAEMON] Already running, stopping it first');
             self::deamon_stop();
         }
 
@@ -1306,11 +1304,11 @@ class Nut_free extends eqLogic {
         $cycleFactor   = config::byKey('cycleFactor', 'Nut_free', '1.0');
 
         if (!file_exists($python3)) {
-            log::add('Nut_free', 'error', '[DAEMON] Python venv introuvable : ' . self::VENV_PYTHON);
+            log::add('Nut_free', 'error', '[DAEMON] Python venv not found: ' . self::VENV_PYTHON);
             return false;
         }
         if (empty($script) || !file_exists($script)) {
-            log::add('Nut_free', 'error', '[DAEMON] Script daemon introuvable : ' . self::DAEMON_SCRIPT);
+            log::add('Nut_free', 'error', '[DAEMON] Daemon script not found: ' . self::DAEMON_SCRIPT);
             return false;
         }
 
@@ -1328,7 +1326,7 @@ class Nut_free extends eqLogic {
             . ' --pid '           . escapeshellarg($pidFile)
             . ' >> ' . log::getPathToLog('Nut_free_daemon') . ' 2>&1 &';
 
-        log::add('Nut_free', 'info', '[DAEMON] Démarrage : ' . self::maskSecrets($cmd));
+        log::add('Nut_free', 'info', '[DAEMON] Starting: ' . self::maskSecrets($cmd));
         exec($cmd);
 
         // Attente démarrage (max 20s)
@@ -1343,7 +1341,7 @@ class Nut_free extends eqLogic {
         }
 
         if ($ok) {
-            log::add('Nut_free', 'info', '[DAEMON] Démarré avec succès');
+            log::add('Nut_free', 'info', '[DAEMON] Started');
             // Enregistrer tous les équipements NUT actifs
             /** @var Nut_free $eqLogic */
             foreach (eqLogic::byType('Nut_free') as $eqLogic) {
@@ -1355,7 +1353,7 @@ class Nut_free extends eqLogic {
                 }
             }
         } else {
-            log::add('Nut_free', 'error', '[DAEMON] Timeout au démarrage');
+            log::add('Nut_free', 'error', '[DAEMON] Start timed out');
         }
 
         return $ok;
@@ -1378,7 +1376,7 @@ class Nut_free extends eqLogic {
         // Filet de sécurité si le processus traîne encore
         system::kill('nutfreed.py');
         system::fuserk((int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT));
-        log::add('Nut_free', 'info', '[DAEMON] Arrêté');
+        log::add('Nut_free', 'info', '[DAEMON] Stopped');
     }
 
     /**
@@ -1388,29 +1386,29 @@ class Nut_free extends eqLogic {
         $params['apikey'] = jeedom::getApiKey('Nut_free');
         $payload = json_encode($params);
         if ($payload === false) {
-            log::add('Nut_free', 'error', '[DAEMON] json_encode erreur : ' . json_last_error_msg());
+            log::add('Nut_free', 'error', '[DAEMON] json_encode error: ' . json_last_error_msg());
             return false;
         }
         $socket  = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
         if ($socket === false) {
-            log::add('Nut_free', 'error', '[DAEMON] socket_create erreur');
+            log::add('Nut_free', 'error', '[DAEMON] socket_create error');
             return false;
         }
         socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 3, 'usec' => 0]);
         socket_set_option($socket, SOL_SOCKET, SO_SNDTIMEO, ['sec' => 3, 'usec' => 0]);
         if (!@socket_connect($socket, '127.0.0.1', (int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT))) {
-            log::add('Nut_free', 'warning', '[DAEMON] socket_connect impossible (daemon arrêté ?)');
+            log::add('Nut_free', 'warning', '[DAEMON] socket_connect failed (daemon stopped?)');
             socket_close($socket);
             return false;
         }
         $msg = $payload . "\n";
         if (socket_write($socket, $msg, strlen($msg)) === false) {
-            log::add('Nut_free', 'warning', '[DAEMON] socket_write erreur : ' . socket_strerror(socket_last_error($socket)));
+            log::add('Nut_free', 'warning', '[DAEMON] socket_write error: ' . socket_strerror(socket_last_error($socket)));
             socket_close($socket);
             return false;
         }
         socket_close($socket);
-        log::add('Nut_free', 'debug', '[DAEMON] Envoi : ' . self::maskSecrets($payload));
+        log::add('Nut_free', 'debug', '[DAEMON] Sending: ' . self::maskSecrets($payload));
         return true;
     }
 
@@ -1432,7 +1430,7 @@ class Nut_free extends eqLogic {
             $_text
         );
         if ($text === null) {
-            return '[contenu masqué : filtrage impossible]';
+            return '[content masked: filtering failed]';
         }
         // Clé API, mot de passe et identifiants NUT : une valeur entre guillemets est masquée jusqu'au guillemet fermant
         // (espaces et ponctuation compris), une valeur sans guillemets jusqu'au premier séparateur. « => » n'est pas un
@@ -1441,7 +1439,7 @@ class Nut_free extends eqLogic {
             '/(?<!\[)(["\']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["\']?\s*(?::|=(?!>))\s*)("(?:[^"\\\\]|\\\\.)+"|\'(?:[^\'\\\\]|\\\\.)+\'|[^"\'&\s,}]+)/i',
             fn(array $m) => $m[1] . (in_array($m[2][0], ['"', "'"], true) ? $m[2][0] . 'sEcReT' . $m[2][0] : 'sEcReT'),
             $text
-        ) ?? '[contenu masqué : filtrage impossible]';
+        ) ?? '[content masked: filtering failed]';
     }
 }
 
@@ -1465,6 +1463,39 @@ class Nut_freeCmd extends cmd {
     }
 
     /**
+     * Action NUT par SSH (upsrw -s, upscmd) sur l'onduleur de l'équipement : texte de son résultat (voir actionResult).
+     * Un échec est journalisé avec son motif en anglais ; l'erreur affichée (dashboard, scénario) est la phrase traduite
+     * $failure, suivie de ce motif.
+     *
+     * @param string $label nom de la commande dans le log de SSH Manager
+     * @param callable(string, string): string $command commande, à partir du nom de l'onduleur et des arguments
+     *     d'authentification NUT (voir Nut_free::nutAuthSSH)
+     * @param string $failure début traduit du message d'erreur affiché
+     * @throws Exception action en échec, message traduit
+     */
+    private static function runActionSSH(Nut_free $eqLogic, string $label, callable $command, string $failure): string {
+        try {
+            if (($missing = Nut_free::sshManagerMissing()) !== null) {
+                throw new Exception($missing);
+            }
+            $sshHostId = $eqLogic->getConfiguration('SSHHostId', '');
+            if (empty($sshHostId)) {
+                throw new Exception('no SSH host configured');
+            }
+            [$authArgs, $authSecrets] = $eqLogic->nutAuthSSH();
+            $ups = $eqLogic->resolveUpsNameSSH($sshHostId);
+            if (empty($ups)) {
+                throw new Exception('UPS name unknown');
+            }
+            return self::actionResult($eqLogic->runSSH($sshHostId, $label, $command($ups, $authArgs), $authSecrets));
+        } catch (\Throwable $e) {
+            $reason = Nut_free::maskSecrets($e->getMessage());
+            log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] ' . $label . ' failed: ' . $reason);
+            throw new Exception($failure . ' : ' . $reason);
+        }
+    }
+
+    /**
      * Ordre d'une action en mode NUT envoyé au démon : une action non envoyée (démon arrêté) est une erreur, affichée
      * dans l'interface ou le log du scénario, jamais une réussite silencieuse.
      *
@@ -1485,13 +1516,12 @@ class Nut_freeCmd extends cmd {
         /** @var Nut_free $eqLogic */
         $eqLogic        = $this->getEqLogic();
         $connexionType  = $eqLogic->getConfiguration('connexionMode', 'nut');
-        $sshHostId      = $eqLogic->getConfiguration('SSHHostId', '');
         $logicalId      = $this->getLogicalId();
         $equipment     = $eqLogic->getName();
 
         // Commande spéciale : rafraîchissement des données
         if ($logicalId === 'refresh') {
-            log::add('Nut_free', 'info', '[' . $equipment . '] Refresh demandé (mode=' . $connexionType . ')');
+            log::add('Nut_free', 'info', '[' . $equipment . '] Refresh requested (mode=' . $connexionType . ')');
             if ($connexionType === 'nut') {
                 self::sendToDaemonOrFail([
                     'action'    => 'query_now',
@@ -1518,20 +1548,13 @@ class Nut_freeCmd extends cmd {
                 ]);
             } else {
                 // Mode SSH : upsrw -s var=value [-u user -p pass] <ups>
-                if (($missing = Nut_free::sshManagerMissing()) !== null) {
-                    throw new Exception($missing);
-                }
-                if (empty($sshHostId)) {
-                    throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
-                }
-                [$authArgs, $authSecrets] = $eqLogic->nutAuthSSH();
-                $resolvedUps = $eqLogic->resolveUpsNameSSH($sshHostId);
-                if (empty($resolvedUps)) {
-                    throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
-                }
-                $sshCmd = 'upsrw -s ' . Nut_free::shellQuote($nutRwVar . '=' . $value) . $authArgs . ' ' . Nut_free::shellQuote($resolvedUps);
-                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upsrw-set', $sshCmd, $authSecrets));
-                log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat setrwvar ' . $nutRwVar . '=' . $value . ' : ' . $result);
+                $result = self::runActionSSH(
+                    $eqLogic,
+                    'upsrw-set',
+                    fn(string $ups, string $authArgs) => 'upsrw -s ' . Nut_free::shellQuote($nutRwVar . '=' . $value) . $authArgs . ' ' . Nut_free::shellQuote($ups),
+                    sprintf(__('Réglage %s en échec', __FILE__), $nutRwVar)
+                );
+                log::add('Nut_free', 'debug', '[' . $equipment . '] setrwvar result ' . $nutRwVar . '=' . $value . ' : ' . $result);
                 // Mise à jour immédiate : commande info correspondante + cmd_result
                 $mappedId = str_replace('.', '_', $nutRwVar);
                 $infoCmd  = $eqLogic->getCmd('info', $mappedId);
@@ -1549,43 +1572,32 @@ class Nut_freeCmd extends cmd {
         // Commandes instcmd NUT
         $nutInstCmd = $this->getConfiguration('nutCmd', '');
         if (empty($nutInstCmd)) {
-            throw new Exception(__('nutCmd non configuré pour la commande ' . $logicalId, __FILE__));
+            throw new Exception(sprintf(__('nutCmd non configuré pour la commande %s', __FILE__), $logicalId));
         }
 
         log::add('Nut_free', 'info', '[' . $equipment . '] instcmd : ' . $nutInstCmd . ' (mode=' . $connexionType . ')');
 
-        try {
-            if ($connexionType === 'nut') {
-                // Mode NUT : déléguer au daemon via PyNUT RunUPSCommand (résultat renvoyé en asynchrone via callback)
-                self::sendToDaemonOrFail([
-                    'action'     => 'instcmd',
-                    'eqLogicId'  => $eqLogic->getId(),
-                    'nutInstCmd' => $nutInstCmd,
-                ]);
-            } else {
-                // Mode SSH : exécuter upscmd sur le serveur distant
-                if (($missing = Nut_free::sshManagerMissing()) !== null) {
-                    throw new Exception($missing);
-                }
-                if (empty($sshHostId)) {
-                    throw new Exception(__('SSHHostId non configuré pour l\'équipement ', __FILE__) . $equipment);
-                }
-                [$authArgs, $authSecrets] = $eqLogic->nutAuthSSH();
-                $resolvedUps = $eqLogic->resolveUpsNameSSH($sshHostId);
-                if (empty($resolvedUps)) {
-                    throw new Exception(__('Nom UPS introuvable pour l\'équipement ', __FILE__) . $equipment);
-                }
-                $cmd    = 'upscmd' . $authArgs . ' ' . Nut_free::shellQuote($resolvedUps) . ' ' . Nut_free::shellQuote($nutInstCmd);
-                $result = self::actionResult($eqLogic->runSSH($sshHostId, 'upscmd', $cmd, $authSecrets));
-                log::add('Nut_free', 'debug', '[' . $equipment . '] Résultat instcmd ' . $nutInstCmd . ' : ' . $result);
-                $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
-                if (is_object($cmdResult)) {
-                    $cmdResult->event($nutInstCmd . ' → ' . ($result ?: 'OK'));
-                }
-            }
-        } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[' . $equipment . '] Erreur instcmd ' . $nutInstCmd . ' : ' . $e->getMessage());
-            throw $e;
+        if ($connexionType === 'nut') {
+            // Mode NUT : déléguer au daemon via PyNUT RunUPSCommand (résultat renvoyé en asynchrone via callback)
+            self::sendToDaemonOrFail([
+                'action'     => 'instcmd',
+                'eqLogicId'  => $eqLogic->getId(),
+                'nutInstCmd' => $nutInstCmd,
+            ]);
+            return true;
+        }
+
+        // Mode SSH : upscmd [-u user -p pass] <ups> <commande>
+        $result = self::runActionSSH(
+            $eqLogic,
+            'upscmd',
+            fn(string $ups, string $authArgs) => 'upscmd' . $authArgs . ' ' . Nut_free::shellQuote($ups) . ' ' . Nut_free::shellQuote($nutInstCmd),
+            sprintf(__('Commande %s en échec', __FILE__), $nutInstCmd)
+        );
+        log::add('Nut_free', 'debug', '[' . $equipment . '] instcmd result ' . $nutInstCmd . ' : ' . $result);
+        $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
+        if (is_object($cmdResult)) {
+            $cmdResult->event($nutInstCmd . ' → ' . ($result ?: 'OK'));
         }
         return true;
     }

@@ -36,7 +36,7 @@ try {
     // ----- Clé API (passée dans l'URL par le démon), vérifiée avant toute lecture de la requête -----
     // Refus : requête qui ne vient pas du démon (avertissement, sans rien de ce qui a été reçu)
     if (!jeedom::apiAccess(init('apikey'), 'Nut_free')) {
-        log::add('Nut_free', 'warning', '[CALLBACK] Accès refusé (clé API ou adresse non autorisée)');
+        log::add('Nut_free', 'warning', '[CALLBACK] Access denied (API key or address not allowed)');
         http_response_code(403);
         echo json_encode(['status' => 'error', 'message' => 'Access denied']);
         exit;
@@ -45,7 +45,7 @@ try {
     // ----- Lecture du corps POST (une seule fois) -----
     $body = file_get_contents('php://input');
     if (empty($body)) {
-        log::add('Nut_free', 'warning', '[CALLBACK] Corps POST vide');
+        log::add('Nut_free', 'warning', '[CALLBACK] Empty POST body');
         echo json_encode(['status' => 'ok']);
         exit;
     }
@@ -53,7 +53,7 @@ try {
     // Requête du démon illisible : panne, journalisée avec son motif seulement (jamais le corps)
     $data = json_decode($body, true);
     if (!is_array($data)) {
-        log::add('Nut_free', 'error', '[CALLBACK] JSON invalide (' . json_last_error_msg() . ', ' . strlen($body) . ' octets)');
+        log::add('Nut_free', 'error', '[CALLBACK] Invalid JSON (' . json_last_error_msg() . ', ' . strlen($body) . ' bytes)');
         http_response_code(400);
         echo json_encode(['status' => 'error', 'message' => 'Invalid JSON']);
         exit;
@@ -62,7 +62,7 @@ try {
     // ----- Traitement des événements daemon -----
     if (isset($data['daemonStarted'])) {
         if ($data['daemonStarted'] === '1') {
-            log::add('Nut_free', 'info', '[CALLBACK] Démon démarré');
+            log::add('Nut_free', 'info', '[CALLBACK] Daemon started');
         }
         echo json_encode(['status' => 'ok']);
         exit;
@@ -70,7 +70,7 @@ try {
 
     if (isset($data['heartbeat'])) {
         if ($data['heartbeat'] === '1') {
-            log::add('Nut_free', 'info', '[CALLBACK] Démon :: Heartbeat (' . config::byKey('heartbeatFrequency', 'Nut_free', 600) . 's)');
+            log::add('Nut_free', 'info', '[CALLBACK] Daemon :: Heartbeat (' . config::byKey('heartbeatFrequency', 'Nut_free', 600) . 's)');
         }
         echo json_encode(['status' => 'ok']);
         exit;
@@ -84,19 +84,19 @@ try {
             }
             $eqLogic = Nut_free::byId($eqLogicId);
             if (!$eqLogic instanceof Nut_free) {
-                log::add('Nut_free', 'warning', '[CALLBACK] discover_result :: eqLogic introuvable : ' . $eqLogicId);
+                log::add('Nut_free', 'warning', '[CALLBACK] discover_result :: eqLogic not found: ' . $eqLogicId);
                 continue;
             }
             $equipment = $eqLogic->getName();
             if (isset($payload['error'])) {
-                log::add('Nut_free', 'error', '[CALLBACK][' . $equipment . '] discover_result :: erreur :: ' . $payload['error']);
+                log::add('Nut_free', 'error', '[CALLBACK][' . $equipment . '] discover_result :: error :: ' . $payload['error']);
                 $eqLogic->setConfiguration('discover_error', $payload['error']);
                 $eqLogic->setConfiguration('discover_status', 'error');
                 $eqLogic->save();
                 continue;
             }
             Nut_free::createDynamicCmd($eqLogic, $payload);
-            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] discover_result :: synchronisation terminée');
+            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] discover_result :: synchronization complete');
         }
         echo json_encode(['status' => 'ok']);
         exit;
@@ -104,7 +104,7 @@ try {
 
     // ----- Traitement des mises à jour -----
     if (!isset($data['update']) || !is_array($data['update'])) {
-        log::add('Nut_free', 'debug', '[CALLBACK] Aucune clé "update" dans le payload');
+        log::add('Nut_free', 'debug', '[CALLBACK] No "update" key in payload');
         echo json_encode(['status' => 'ok']);
         exit;
     }
@@ -116,19 +116,19 @@ try {
 
         $eqLogic = Nut_free::byId($eqLogicId);
         if (!$eqLogic instanceof Nut_free) {
-            log::add('Nut_free', 'warning', '[CALLBACK] eqLogic introuvable (supprimé ?) : ' . $eqLogicId);
+            log::add('Nut_free', 'warning', '[CALLBACK] eqLogic not found (removed?): ' . $eqLogicId);
             continue;
         }
 
         $equipment = $eqLogic->getName();
 
         if (!$eqLogic->getIsEnable()) {
-            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] désactivé, ignoré');
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] disabled, ignored');
             continue;
         }
         // Valeurs du démon arrivées après un passage en mode SSH : ce mode a sa propre collecte
         if ($eqLogic->getConfiguration('connexionMode', 'nut') !== 'nut') {
-            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] mode SSH, valeurs du démon ignorées');
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] SSH mode, daemon values ignored');
             continue;
         }
 
@@ -136,7 +136,7 @@ try {
         foreach ($values as $logicalId => $value) {
             $cmd = $eqLogic->getCmd('info', $logicalId);
             if (!is_object($cmd)) {
-                log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] Commande introuvable : ' . $logicalId);
+                log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] Command not found: ' . $logicalId);
                 continue;
             }
             $cmd->event($value);
@@ -154,12 +154,12 @@ try {
 
             $cmd->event($result);
             $updatedCount++;
-            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] ' . $cmd->getLogicalId() . ' = ' . $result . ' (dérivé de ' . $derivedFrom . ')');
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] ' . $cmd->getLogicalId() . ' = ' . $result . ' (derived from ' . $derivedFrom . ')');
         }
 
         if ($updatedCount > 0) {
             $eqLogic->refreshWidget();
-            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] ' . $updatedCount . ' valeur(s) mise(s) à jour');
+            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] ' . $updatedCount . ' value(s) updated');
         }
     }
 

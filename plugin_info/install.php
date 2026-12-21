@@ -51,7 +51,7 @@ function Nut_free_restrictApiToLocalhost(): void {
     $apiMode = config::byKey('api::Nut_free::mode');
     if ($apiMode != 'localhost') {
         config::save('api::Nut_free::mode', 'localhost');
-        log::add('Nut_free', 'info', '[API] Accès à l\'API du plugin limité au serveur local (était : ' . ($apiMode == '' ? 'enable' : $apiMode) . ')');
+        log::add('Nut_free', 'info', '[API] Plugin API access restricted to the local server (was: ' . ($apiMode == '' ? 'enable' : $apiMode) . ')');
     }
 }
 
@@ -71,9 +71,9 @@ function Nut_free_migrateConnectionCmd(): void {
                 $cnxCmd->setName(__('Connexion', __FILE__));
             }
             $cnxCmd->save();
-            log::add('Nut_free', 'info', '[UPDATE][' . $eqLogic->getName() . '] Commande « Connexion SSH » devenue « ' . $cnxCmd->getName() . ' », commune aux modes SSH et NUT');
+            log::add('Nut_free', 'info', '[UPDATE][' . $eqLogic->getName() . '] Command "Connexion SSH" renamed to "' . $cnxCmd->getName() . '", shared by SSH and NUT modes');
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] Commande « Connexion SSH » non migrée : ' . Nut_free::maskSecrets($e->getMessage()));
+            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] Command "Connexion SSH" not migrated (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
         }
     }
 }
@@ -86,7 +86,7 @@ function Nut_free_install(): void {
     config::save('pluginBranch', $pluginBranch, 'Nut_free');
 
     message::removeAll('Nut_free');
-    message::add('Nut_free', 'Installation du plugin NUT Free (Version : ' . $pluginVersion . ')');
+    message::add('Nut_free', sprintf(__('Installation du plugin NUT Free (version %s)', __FILE__), $pluginVersion));
 
     Nut_free::getPythonDepFromRequirements();
     Nut_free_initDefaultConfig();
@@ -117,7 +117,7 @@ function Nut_free_update(): void {
 
     if (config::byKey('disableUpdateMsg', 'Nut_free', '0') == '0') {
         message::removeAll('Nut_free');
-        message::add('Nut_free', 'Mise à jour du plugin NUT Free (Version : ' . $pluginVersion . ')');
+        message::add('Nut_free', sprintf(__('Mise à jour du plugin NUT Free (version %s)', __FILE__), $pluginVersion));
     }
 
     Nut_free::getPythonDepFromRequirements();
@@ -143,20 +143,20 @@ function Nut_free_update(): void {
                 exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
                 if ($returnVar !== 0) {
                     $cleanupErrors++;
-                    log::add('Nut_free', 'warning', '[CLEANUP_KO] Echec suppression "' . $path . '" (Code: ' . $returnVar . ') : ' . implode(' ', $output));
+                    log::add('Nut_free', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
                 } else {
                     $cleanupRemoved++;
-                    log::add('Nut_free', 'info', '[CLEANUP_OK] Chemin supprimé : ' . $path);
+                    log::add('Nut_free', 'info', '[CLEANUP_OK] Path removed: ' . $path);
                 }
             }
         }
-        $cleanupSummary = count($pathsToRemove) . ' chemin(s) vérifié(s), ' . $cleanupRemoved . ' supprimé(s)';
+        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
         if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' erreur(s)';
+            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
         }
         log::add('Nut_free', 'debug', '[CLEANUP] ' . $cleanupSummary);
     } catch (Exception $e) {
-        log::add('Nut_free', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
+        log::add('Nut_free', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
     }
 
     // Tâche Nut_free::cron() créée par d'anciennes versions : la méthode n'existe plus, chaque équipement SSH a sa
@@ -164,7 +164,7 @@ function Nut_free_update(): void {
     $oldCron = cron::byClassAndFunction('Nut_free', 'cron');
     if (is_object($oldCron)) {
         $oldCron->remove();
-        log::add('Nut_free', 'info', '[UPDATE] Ancienne tâche Nut_free::cron() supprimée');
+        log::add('Nut_free', 'info', '[UPDATE] Old Nut_free::cron() task removed');
     }
 
     // Avant createCmd, qui créerait sinon une seconde commande « Connexion »
@@ -179,7 +179,7 @@ function Nut_free_update(): void {
         try {
             $eqLogic->syncPollingCron();
         } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] Tâche du relevé SSH non mise à jour : ' . $e->getMessage());
+            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] SSH collection task not updated (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
         }
     }
 }

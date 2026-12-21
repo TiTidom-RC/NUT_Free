@@ -16,13 +16,13 @@ final class SshManagerPresenceTest extends NutFreeTestCase {
     public function testNotInstalled(): void {
         unset(\NutFreeCoreFake::$plugins['sshmanager']);
 
-        $this->assertSame('Plugin SSH-Manager introuvable : il est nécessaire au mode SSH', \Nut_free::sshManagerMissing());
+        $this->assertSame('SSH Manager plugin not installed (required for SSH mode)', \Nut_free::sshManagerMissing());
     }
 
     public function testDisabled(): void {
         \NutFreeCoreFake::$plugins['sshmanager'] = false;
 
-        $this->assertSame('Plugin SSH-Manager non activé : il est nécessaire au mode SSH', \Nut_free::sshManagerMissing());
+        $this->assertSame('SSH Manager plugin not enabled (required for SSH mode)', \Nut_free::sshManagerMissing());
     }
 
     public function testDependencyOnlyWithAnSshEquipment(): void {
@@ -32,7 +32,7 @@ final class SshManagerPresenceTest extends NutFreeTestCase {
         $this->assertNull(\Nut_free::sshDependencyMissing(), 'mode NUT seulement : SSH Manager non nécessaire');
 
         $sshEquipment = self::equipment(['connexionMode' => 'ssh'], 'onduleur SSH');
-        $this->assertSame('Plugin SSH-Manager introuvable : il est nécessaire au mode SSH', \Nut_free::sshDependencyMissing());
+        $this->assertSame('SSH Manager plugin not installed (required for SSH mode)', \Nut_free::sshDependencyMissing());
 
         $sshEquipment->setIsEnable(0);
         $this->assertNull(\Nut_free::sshDependencyMissing(), 'équipement SSH désactivé : SSH Manager non nécessaire');
