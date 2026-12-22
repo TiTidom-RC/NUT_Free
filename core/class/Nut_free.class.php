@@ -618,6 +618,35 @@ class Nut_free extends eqLogic {
 	}
 
 	/**
+	 * « Connexion SSH » (cnx_ssh) devient « Connexion » (cnx), commune aux modes SSH et NUT : même commande (même ID,
+	 * scénarios inchangés), identifiant logique changé ; nom changé seulement s'il est encore celui d'origine. Appelée
+	 * avant chaque création de la commande cnx : le Core n'appelle pas la fonction de mise à jour d'un plugin désactivé.
+	 *
+	 * @return bool false si le renommage a échoué : cnx ne doit pas être créée, sinon il ne serait plus jamais possible
+	 */
+	private static function renameConnectionCmd(eqLogic $eqLogic): bool {
+		if (is_object($eqLogic->getCmd(null, 'cnx'))) {
+			return true;
+		}
+		$cmd = $eqLogic->getCmd(null, 'cnx_ssh');
+		if (!is_object($cmd)) {
+			return true;
+		}
+		try {
+			$cmd->setLogicalId('cnx');
+			if ($cmd->getName() === 'Connexion SSH') {
+				$cmd->setName(__('Connexion', __FILE__));
+			}
+			$cmd->save();
+		} catch (\Throwable $e) {
+			log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] Command "Connexion SSH" not renamed (error: ' . self::maskSecrets($e->getMessage()) . ')');
+			return false;
+		}
+		log::add('Nut_free', 'info', '[' . $eqLogic->getName() . '] Command "Connexion SSH" renamed to "' . $cmd->getName() . '", shared by SSH and NUT modes');
+		return true;
+	}
+
+	/**
 	 * Crée ou met à jour toutes les commandes d'un équipement (ou de tous).
 	 * Idempotent : peut être appelé plusieurs fois sans effet de bord.
 	 * Si $eqLogic est null, parcourt tous les équipements NUT Free (utilisé par install/update).
@@ -649,6 +678,10 @@ class Nut_free extends eqLogic {
 		foreach ($targets as $eq) {
 			$order = 0;
 			foreach ($commandsConfig as $logicalId => $info) {
+				if ($logicalId === 'cnx' && !self::renameConnectionCmd($eq)) {
+					$order++;
+					continue;
+				}
 				$cmd   = $eq->getCmd(null, $logicalId);
 				$isNew = !is_object($cmd);
 				if ($isNew) {

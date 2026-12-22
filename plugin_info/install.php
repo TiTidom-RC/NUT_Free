@@ -55,29 +55,6 @@ function Nut_free_restrictApiToLocalhost(): void {
     }
 }
 
-/**
- * « Connexion SSH » (cnx_ssh) devient « Connexion » (cnx), commune aux modes SSH et NUT : même commande (même ID,
- * scénarios inchangés), identifiant logique changé ; nom changé seulement s'il est encore celui d'origine.
- */
-function Nut_free_migrateConnectionCmd(): void {
-    foreach (eqLogic::byType('Nut_free') as $eqLogic) {
-        $cnxCmd = $eqLogic->getCmd(null, 'cnx_ssh');
-        if (!is_object($cnxCmd) || is_object($eqLogic->getCmd(null, 'cnx'))) {
-            continue;
-        }
-        try {
-            $cnxCmd->setLogicalId('cnx');
-            if ($cnxCmd->getName() === 'Connexion SSH') {
-                $cnxCmd->setName(__('Connexion', __FILE__));
-            }
-            $cnxCmd->save();
-            log::add('Nut_free', 'info', '[UPDATE][' . $eqLogic->getName() . '] Command "Connexion SSH" renamed to "' . $cnxCmd->getName() . '", shared by SSH and NUT modes');
-        } catch (\Throwable $e) {
-            log::add('Nut_free', 'error', '[UPDATE][' . $eqLogic->getName() . '] Command "Connexion SSH" not migrated (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
-        }
-    }
-}
-
 function Nut_free_install(): void {
     $pluginVersion = Nut_free::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Nut_free');
@@ -167,9 +144,6 @@ function Nut_free_update(): void {
         $oldCron->remove();
         log::add('Nut_free', 'info', '[UPDATE] Old Nut_free::cron() task removed');
     }
-
-    // Avant createCmd, qui créerait sinon une seconde commande « Connexion »
-    Nut_free_migrateConnectionCmd();
 
     // Mise à jour des commandes de tous les équipements existants (propage nutCmd, unité, etc.)
     Nut_free::createCmd();
