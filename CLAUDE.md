@@ -21,7 +21,7 @@
 ## Secrets dans les logs
 
 - Les logs sont partagés pour le support : la clé API de Jeedom et les identifiants NUT (`nutUsername`, `nutPassword`) n'y sont jamais écrits. `Nut_free::maskSecrets()` (PHP) et `maskSecrets()` / `SecretMaskFilter` (`resources/nutfreed/jeedom/jeedom.py`, posé sur tout le log du démon) appliquent les mêmes règles : une nouvelle donnée sensible s'ajoute des deux côtés.
-- En mode SSH, les identifiants NUT passent à SSH Manager comme secrets (`Nut_free::nutAuthSSH()`, paramètre `secrets` de `sshmanager::executeCmds`) : la commande journalisée par SSH Manager garde les mots-clés `#nutuser#` et `#nutpassword#`.
+- En mode SSH, les identifiants NUT passent à SSH Manager comme secrets (`Nut_free::nutAuthSSH()`, paramètre `secrets` de `sshmanager::executeCmds`) : la commande journalisée par SSH Manager garde les mots-clés `#nutuser#` et `#nutpassword#`. Une valeur saisie (réglage de l'onduleur) n'est jamais écrite directement dans une commande qui contient ces mots-clés : elle passe aussi par un mot-clé (`#nutsetting#`), sinon un `#nutpassword#` saisi serait remplacé par le mot de passe.
 
 ## Langue des messages
 

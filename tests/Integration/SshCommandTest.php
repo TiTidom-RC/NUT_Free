@@ -60,6 +60,51 @@ final class SshCommandTest extends NutFreeTestCase {
         $this->assertSame('[' . $value . ']', $result->output);
     }
 
+    /**
+     * Commande de réglage exécutée en entier (execute()), upsrw remplacé par printf : arguments reçus par le serveur.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('settingValues')]
+    public function testSettingValueReachesTheServerUnchanged(string $value): void {
+        $eqLogic = new class extends \Nut_free {
+            public string $received = '';
+
+            public function runSSH(string $sshHostId, string $label, string $command, array $secrets = []): \sshmanager_commandResult {
+                $result = parent::runSSH($sshHostId, $label, preg_replace('/^upsrw /', "printf '[%s]' ", $command), $secrets);
+                $this->received = $result->output;
+                return $result;
+            }
+        };
+        $eqLogic->setName('onduleur de test');
+        $eqLogic->setEqType_name('Nut_free');
+        foreach (['connexionMode' => 'ssh', 'SSHHostId' => $this->hostId, 'nutUsername' => "mon'user", 'nutPassword' => 's3cr$et x', 'upsAutoSelect' => 'manual', 'ups' => 'ups'] as $key => $setting) {
+            $eqLogic->setConfiguration($key, $setting);
+        }
+        $eqLogic->save();
+        $setting = new \Nut_freeCmd();
+        $setting->setEqLogic_id($eqLogic->getId());
+        $setting->setType('action');
+        $setting->setConfiguration('nutRwVar', 'ups.id');
+        $setting->save();
+
+        $setting->execute(['message' => $value]);
+
+        $this->assertSame('[-s][ups.id=' . $value . "][-u][mon'user][-p][s3cr\$et x][ups]", $eqLogic->received);
+        foreach ($this->logMessagesContaining('Command:', 'sshmanager') as $message) {
+            $this->assertStringNotContainsString('s3cr', $message);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function settingValues(): iterable {
+        yield 'nombre' => ['20'];
+        yield 'mot-clé du mot de passe' => ['a#nutpassword#b'];
+        yield 'mot-clé de l\'utilisateur' => ['#nutuser#'];
+        yield 'mot-clé du réglage' => ['#nutsetting#'];
+        yield 'caractères du shell et accents' => ["Écran l'onduleur \$HOME `id` ü"];
+    }
+
     public function testListOutput(): void {
         $this->assertSame("[battery.charge.low]\nValue: 10", $this->listNutSSH('upsrw', "printf '[battery.charge.low]\\nValue: 10\\n'"));
     }

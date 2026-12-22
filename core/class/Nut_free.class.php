@@ -1647,9 +1647,11 @@ class Nut_freeCmd extends cmd {
      * @param callable(string, string): string $command commande, à partir du nom de l'onduleur et des arguments
      *     d'authentification NUT (voir Nut_free::nutAuthSSH)
      * @param string $failure début traduit du message d'erreur affiché
+     * @param array<string, string> $values valeurs saisies, par mot-clé écrit dans la commande : remplacées par SSH Manager
+     *     en même temps que les identifiants, un mot-clé qu'elles contiennent n'est donc jamais remplacé
      * @throws Exception action en échec, message traduit
      */
-    private static function runActionSSH(Nut_free $eqLogic, string $label, callable $command, string $failure): string {
+    private static function runActionSSH(Nut_free $eqLogic, string $label, callable $command, string $failure, array $values = []): string {
         try {
             if (($missing = Nut_free::sshManagerMissing()) !== null) {
                 throw new Exception($missing);
@@ -1663,7 +1665,7 @@ class Nut_freeCmd extends cmd {
             if (empty($ups)) {
                 throw new Exception('UPS name unknown');
             }
-            return self::actionResult($eqLogic->runSSH($sshHostId, $label, $command($ups, $authArgs), $authSecrets));
+            return self::actionResult($eqLogic->runSSH($sshHostId, $label, $command($ups, $authArgs), $authSecrets + $values));
         } catch (\Throwable $e) {
             $reason = Nut_free::maskSecrets($e->getMessage());
             log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] ' . $label . ' failed: ' . $reason);
@@ -1727,8 +1729,9 @@ class Nut_freeCmd extends cmd {
                 $result = self::runActionSSH(
                     $eqLogic,
                     'upsrw-set',
-                    fn(string $ups, string $authArgs) => 'upsrw -s ' . Nut_free::shellQuote($nutRwVar . '=' . $value) . $authArgs . ' ' . Nut_free::shellQuote($ups),
-                    sprintf(__('Réglage %s en échec', __FILE__), $nutRwVar)
+                    fn(string $ups, string $authArgs) => 'upsrw -s #nutsetting#' . $authArgs . ' ' . Nut_free::shellQuote($ups),
+                    sprintf(__('Réglage %s en échec', __FILE__), $nutRwVar),
+                    ['#nutsetting#' => $nutRwVar . '=' . $value]
                 );
                 log::add('Nut_free', 'debug', '[' . $equipment . '] setrwvar result ' . $nutRwVar . '=' . $value . ' : ' . $result);
                 // Mise à jour immédiate : commande info correspondante + cmd_result
