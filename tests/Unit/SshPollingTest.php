@@ -61,8 +61,20 @@ final class SshPollingTest extends NutFreeTestCase {
     public function testSshModeRequiresAHost(): void {
         $eqLogic = self::equipment(['connexionMode' => 'ssh']);
 
-        $this->expectExceptionMessage('Mode SSH : choisissez l\'hôte SSH de l\'équipement');
-        $eqLogic->preSave();
+        $this->assertSaveRefused($eqLogic, 'Mode SSH : choisissez l\'hôte SSH de l\'équipement', 'no SSH host selected (SSH mode)');
+    }
+
+    /**
+     * Refus affiché, et écrit dans le log (le Core l'ignore quand il réactive les équipements avec le plugin).
+     */
+    private function assertSaveRefused(\Nut_free $eqLogic, string $message, string $reason): void {
+        try {
+            $eqLogic->preSave();
+            $this->fail('Sauvegarde acceptée');
+        } catch (\Exception $e) {
+            $this->assertSame($message, $e->getMessage());
+        }
+        $this->assertSame(['[onduleur de test] Equipment not saved: ' . $reason], $this->logMessages('Nut_free', 'warning'));
     }
 
     public function testValidSettingsAccepted(): void {
@@ -74,8 +86,7 @@ final class SshPollingTest extends NutFreeTestCase {
     public function testManualModeRequiresAUpsName(): void {
         $eqLogic = self::equipment(['connexionMode' => 'nut', 'upsAutoSelect' => 'manual', 'ups' => ' ']);
 
-        $this->expectExceptionMessage('Auto-détection désactivée : saisissez le nom de l\'UPS');
-        $eqLogic->preSave();
+        $this->assertSaveRefused($eqLogic, 'Auto-détection désactivée : saisissez le nom de l\'UPS', 'UPS name empty (auto-detection disabled)');
     }
 
     public function testDetectedUpsForgottenWhenTheHostChanges(): void {

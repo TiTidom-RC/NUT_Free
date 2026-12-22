@@ -552,13 +552,13 @@ class Nut_free extends eqLogic {
 	 */
 	public function preSave(): void {
 		if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual' && trim($this->getConfiguration('ups', '')) === '') {
-			throw new Exception(__('Auto-détection désactivée : saisissez le nom de l\'UPS', __FILE__));
+			$this->refuseSave('UPS name empty (auto-detection disabled)', __('Auto-détection désactivée : saisissez le nom de l\'UPS', __FILE__));
 		}
 		if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
 			return;
 		}
 		if (trim((string) $this->getConfiguration('SSHHostId', '')) === '') {
-			throw new Exception(__('Mode SSH : choisissez l\'hôte SSH de l\'équipement', __FILE__));
+			$this->refuseSave('no SSH host selected (SSH mode)', __('Mode SSH : choisissez l\'hôte SSH de l\'équipement', __FILE__));
 		}
 		// Autre hôte SSH : le nom d'onduleur détecté sur l'ancien est oublié (nouvelle détection au prochain relevé)
 		$stored = $this->getId() == '' ? null : eqLogic::byId($this->getId());
@@ -571,9 +571,22 @@ class Nut_free extends eqLogic {
 			$check = new cron();
 			$check->setSchedule($schedule);
 			if ($check->getNextRunDate() === false) {
-				throw new Exception(sprintf(__('Fréquence de polling invalide : %s', __FILE__), $schedule));
+				$this->refuseSave('invalid polling schedule (' . $schedule . ')', sprintf(__('Fréquence de polling invalide : %s', __FILE__), $schedule));
 			}
 		}
+	}
+
+	/**
+	 * Sauvegarde refusée : motif écrit aussi dans le log, car le Core ignore ce refus quand il réactive les équipements
+	 * avec le plugin (l'équipement reste alors désactivé).
+	 *
+	 * @param string $reason motif pour le log, en anglais
+	 * @param string $message message affiché, traduit
+	 * @throws Exception toujours
+	 */
+	private function refuseSave(string $reason, string $message): never {
+		log::add('Nut_free', 'warning', '[' . $this->getName() . '] Equipment not saved: ' . $reason);
+		throw new Exception($message);
 	}
 
 	public function postSave(): void {

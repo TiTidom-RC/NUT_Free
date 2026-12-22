@@ -55,6 +55,49 @@ function Nut_free_restrictApiToLocalhost(): void {
     }
 }
 
+/**
+ * Ménage dans les répertoires du plugin : fichiers d'anciennes versions.
+ *
+ * Appelée par le Core après chaque installation ou mise à jour du plugin, même désactivé, avant Nut_free_install ou
+ * Nut_free_update. N'utilise pas la classe Nut_free : le Core ne la charge pas quand le plugin est désactivé.
+ */
+function Nut_free_post_plugin_install(): void {
+    $pluginDir = dirname(__DIR__);
+    try {
+        $pathsToRemove = [
+            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
+            $pluginDir . '/ressources',                   // Ancienne orthographe → suppression pour les utilisateurs existants
+            $pluginDir . '/docs',                         // Documentation centralisée dans le projet Documentation
+            $pluginDir . '/plugin_info/packages.json',    // remplacé par info.json
+            $pluginDir . '/resources/install.sh',         // remplacé par install_apt.sh
+            $pluginDir . '/core/php/Nut_freecli.php',     // remplacé par le bouton de la configuration du plugin
+        ];
+        $cleanupRemoved = 0;
+        $cleanupErrors = 0;
+        foreach ($pathsToRemove as $path) {
+            if (file_exists($path)) {
+                $output = [];
+                $returnVar = 0;
+                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
+                if ($returnVar !== 0) {
+                    $cleanupErrors++;
+                    log::add('Nut_free', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
+                } else {
+                    $cleanupRemoved++;
+                    log::add('Nut_free', 'info', '[CLEANUP_OK] Path removed: ' . $path);
+                }
+            }
+        }
+        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
+        if ($cleanupErrors > 0) {
+            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
+        }
+        log::add('Nut_free', 'debug', '[CLEANUP] ' . $cleanupSummary);
+    } catch (Exception $e) {
+        log::add('Nut_free', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . $e->getMessage() . ')');
+    }
+}
+
 function Nut_free_install(): void {
     $pluginVersion = Nut_free::getPluginVersion();
     config::save('pluginVersion', $pluginVersion, 'Nut_free');
@@ -100,42 +143,6 @@ function Nut_free_update(): void {
     Nut_free::getPythonDepFromRequirements();
     Nut_free_initDefaultConfig();
     Nut_free_restrictApiToLocalhost();
-
-    // Nettoyage des fichiers et répertoires obsolètes des anciennes versions
-    $pluginDir = dirname(__DIR__);
-    try {
-        $pathsToRemove = [
-            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
-            $pluginDir . '/ressources',                   // Ancienne orthographe → suppression pour les utilisateurs existants
-            $pluginDir . '/docs',                         // Documentation centralisée dans le projet Documentation
-            $pluginDir . '/plugin_info/packages.json',    // remplacé par info.json
-            $pluginDir . '/resources/install.sh',         // remplacé par install_apt.sh
-            $pluginDir . '/core/php/Nut_freecli.php',     // remplacé par le bouton de la configuration du plugin
-        ];
-        $cleanupRemoved = 0;
-        $cleanupErrors = 0;
-        foreach ($pathsToRemove as $path) {
-            if (file_exists($path)) {
-                $output = [];
-                $returnVar = 0;
-                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
-                if ($returnVar !== 0) {
-                    $cleanupErrors++;
-                    log::add('Nut_free', 'warning', '[CLEANUP_KO] Cannot remove "' . $path . '" (exit code ' . $returnVar . ', error: ' . implode(' ', $output) . ')');
-                } else {
-                    $cleanupRemoved++;
-                    log::add('Nut_free', 'info', '[CLEANUP_OK] Path removed: ' . $path);
-                }
-            }
-        }
-        $cleanupSummary = count($pathsToRemove) . ' path(s) checked, ' . $cleanupRemoved . ' removed';
-        if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' error(s)';
-        }
-        log::add('Nut_free', 'debug', '[CLEANUP] ' . $cleanupSummary);
-    } catch (Exception $e) {
-        log::add('Nut_free', 'warning', '[CLEANUP_KO] Cleanup failed (error: ' . Nut_free::maskSecrets($e->getMessage()) . ')');
-    }
 
     // Tâche Nut_free::cron() créée par d'anciennes versions : la méthode n'existe plus, chaque équipement SSH a sa
     // propre tâche (Nut_free::pullSSH)
