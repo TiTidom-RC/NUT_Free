@@ -1,5 +1,5 @@
-""" Actions sur l'onduleur (instcmd, écriture d'une variable) : un refus du serveur NUT (réponse « ERR … ») est
-journalisé en warning, une panne (serveur injoignable, connexion coupée) en error ; dans les deux cas, le résultat est
+""" Actions sur l'onduleur (instcmd, écriture d'une variable) : un échec, refus du serveur NUT ou panne, est journalisé
+en error comme en mode SSH (l'interface ne l'affiche pas, l'action étant exécutée par le démon) ; son résultat est
 renvoyé à Jeedom (commande Retour Commande).
 Lancement depuis resources/nutfreed :  python -m unittest discover -s tests -t . """
 
@@ -37,19 +37,19 @@ class ActionFailureTest(unittest.TestCase):
     def sentResult(self) -> str:
         return self.send.send_change_immediate.call_args.args[0]['update']['566']['cmd_result']
 
-    def testServerRefusalOfACommandIsAWarning(self):
+    def testServerRefusalOfACommandIsAnError(self):
         self.failingClient(PyNUTError('ERR ACCESS-DENIED'))
         with self.assertLogs(level='WARNING') as logs:
             nutfreed.runInstCmd(device(), 'beeper.disable')
-        self.assertEqual(['WARNING'], [r.levelname for r in logs.records])
+        self.assertEqual(['ERROR'], [r.levelname for r in logs.records])
         self.assertIn('ERR ACCESS-DENIED', logs.output[0])
         self.assertEqual('beeper.disable → ERR: ERR ACCESS-DENIED', self.sentResult())
 
-    def testServerRefusalOfAVariableIsAWarning(self):
+    def testServerRefusalOfAVariableIsAnError(self):
         self.failingClient(PyNUTError('ERR INVALID-VALUE'))
         with self.assertLogs(level='WARNING') as logs:
             nutfreed.runSetRwVar(device(), 'battery.charge.low', 'abc')
-        self.assertEqual(['WARNING'], [r.levelname for r in logs.records])
+        self.assertEqual(['ERROR'], [r.levelname for r in logs.records])
         self.assertEqual('battery.charge.low → ERR: ERR INVALID-VALUE', self.sentResult())
 
     def testUnreachableServerIsAnError(self):

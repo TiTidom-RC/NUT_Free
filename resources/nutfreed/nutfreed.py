@@ -336,17 +336,6 @@ def queryDevice(device: NutDevice) -> dict[str, str]:
     return results
 
 
-def _actionFailureLevel(error: Exception) -> int:
-    """
-    Niveau de log d'une action refusée ou en échec : une réponse « ERR … » du serveur NUT (droits de l'utilisateur,
-    commande ou variable inconnue, valeur refusée) est un refus, journalisé en warning ; une autre erreur (serveur
-    injoignable, connexion coupée) est une panne, journalisée en error.
-    """
-    if isinstance(error, PyNUTError) and str(error).startswith('ERR '):
-        return logging.WARNING
-    return logging.ERROR
-
-
 def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
     """
     Exécute une commande instcmd NUT (beeper.disable, test.battery.start.quick, etc.)
@@ -358,7 +347,7 @@ def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
         logging.info('[DAEMON][%s] runInstCmd() %s :: OK', device.name, nutInstCmd)
     except Exception as e:
         result = f'{nutInstCmd} → ERR: {e}'
-        logging.log(_actionFailureLevel(e), '[DAEMON][%s] runInstCmd() %s :: %s', device.name, nutInstCmd, e)
+        logging.error('[DAEMON][%s] runInstCmd() %s :: %s', device.name, nutInstCmd, e)
     # Renvoi du résultat à Jeedom (commande cmd_result) via le callback standard
     Comm.sendToJeedom.send_change_immediate({
         'update': {device.eqLogicId: {'cmd_result': result}}
@@ -494,7 +483,7 @@ def runSetRwVar(device: NutDevice, nutRwVar: str, value: str) -> None:
         return
     except Exception as e:
         result = f'{nutRwVar} → ERR: {e}'
-        logging.log(_actionFailureLevel(e), '[DAEMON][%s] runSetRwVar() %s :: %s', device.name, nutRwVar, e)
+        logging.error('[DAEMON][%s] runSetRwVar() %s :: %s', device.name, nutRwVar, e)
     Comm.sendToJeedom.send_change_immediate({
         'update': {device.eqLogicId: {'cmd_result': result}}
     })
