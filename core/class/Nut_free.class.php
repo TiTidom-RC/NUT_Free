@@ -1541,10 +1541,10 @@ class Nut_free extends eqLogic {
             $derivedFrom = $cmd->getConfiguration('derivedFrom', '');
             if (!isset($logicalIdMap[$derivedFrom])) continue; // source non disponible ce cycle
 
-            $result = Nut_free::derivedValue($cmd->getLogicalId(), (string) $logicalIdMap[$derivedFrom]);
+            $derived = Nut_free::derivedValue($cmd->getLogicalId(), (string) $logicalIdMap[$derivedFrom]);
 
-            log::add('Nut_free', 'debug', '[' . $equipment . '] ' . $cmd->getName() . ' : ' . $result . ' (derived from ' . $derivedFrom . ')');
-            $cmd->event($result);
+            log::add('Nut_free', 'debug', '[' . $equipment . '] ' . $cmd->getName() . ' : ' . $derived . ' (derived from ' . $derivedFrom . ')');
+            $cmd->event($derived);
         }
 
         // Marquer la connexion SSH comme OK (toutes les passes terminées)
@@ -1563,6 +1563,13 @@ class Nut_free extends eqLogic {
     private static function daemonPid(): int {
         $pid = (int) @file_get_contents(self::daemonPidFile());
         return $pid > 0 && @posix_getsid($pid) !== false ? $pid : 0;
+    }
+
+    /**
+     * Clé API du plugin envoyée par le démon dans l'en-tête X-Api-Key.
+     */
+    public static function checkCallbackApiKey(): bool {
+        return jeedom::apiAccess($_SERVER['HTTP_X_API_KEY'] ?? '', __CLASS__);
     }
 
     /**

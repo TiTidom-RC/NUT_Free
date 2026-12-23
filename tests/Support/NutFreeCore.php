@@ -87,6 +87,13 @@ class jeedom {
         return 'CleApiDesTests0000';
     }
 
+    /**
+     * jeedom::apiAccess : clé API du plugin (sans les clés d'utilisateur ni le mode d'accès).
+     */
+    public static function apiAccess(string $_apikey = '', string $_plugin = 'core') {
+        return $_plugin === 'Nut_free' && $_apikey === self::getApiKey($_plugin);
+    }
+
     public static function getTmpFolder($_plugin = '') {
         $folder = JeedomCoreFake::$root . '/tmp/' . $_plugin;
         if (!is_dir($folder)) {

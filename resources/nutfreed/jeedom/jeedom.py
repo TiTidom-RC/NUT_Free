@@ -87,8 +87,9 @@ class jeedom_com:
         for i in range(self._retry):
             try:
                 r = requests.post(
-                    self._url + "?apikey=" + self._apikey,
+                    self._url,
                     json=change,
+                    headers={"X-Api-Key": self._apikey},
                     timeout=(0.5, 120),
                     verify=False,
                 )
@@ -125,7 +126,7 @@ class jeedom_com:
 
     def test(self):
         try:
-            response = requests.get(self._url + "?apikey=" + self._apikey, timeout=10, verify=False)
+            response = requests.post(self._url, json={"test": 1}, headers={"X-Api-Key": self._apikey}, timeout=10, verify=False)
             if response.status_code != requests.codes.ok:
                 logging.error(
                     '[DAEMON][COM][TEST] Callback error "%s" :: %s. Please check your network configuration page',

@@ -74,11 +74,18 @@ class SocketTest(unittest.TestCase):
 
 
 class FakeJeedom(BaseHTTPRequestHandler):
-    """ Faux Jeedom : la clé API des tests est acceptée, une autre refusée """
+    """ Faux Jeedom : la clé API des tests est acceptée dans l'en-tête X-Api-Key, une autre refusée, comme un GET ; adresse « moved » redirigée """
 
     def answer(self):
         self.rfile.read(int(self.headers.get('Content-Length', 0)))
-        self.send_response(200 if self.path.endswith(f'?apikey={API_KEY}') else 403)
+        if self.path.endswith('/moved'):
+            self.send_response(301)
+            self.send_header('Location', '/')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        accepted = self.headers.get('X-Api-Key') == API_KEY and 'apikey' not in self.path
+        self.send_response(403 if not accepted else 200 if self.command == 'POST' else 405)
         self.end_headers()
 
     do_GET = do_POST = answer
@@ -123,6 +130,12 @@ class DaemonStartTest(unittest.TestCase):
 
     def testUnreachableJeedomStopsTheDaemon(self):
         self.callback = 'http://127.0.0.1:1/'
+        self.assertEqual(1, self.start().wait(timeout=10))
+        self.assertEqual([], os.listdir(self.folder))
+
+    def testRedirectedJeedomStopsTheDaemon(self):
+        """ Un message redirigé perd son contenu : le démon ne pourrait rien transmettre """
+        self.callback += 'moved'
         self.assertEqual(1, self.start().wait(timeout=10))
         self.assertEqual([], os.listdir(self.folder))
 
