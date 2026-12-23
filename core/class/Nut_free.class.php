@@ -536,7 +536,8 @@ class Nut_free extends eqLogic {
 	}
 
 	public function preRemove(): void {
-		if ($this->getConfiguration('connexionMode', 'nut') === 'nut') {
+		// Démon arrêté : rien à envoyer, il reçoit les équipements à son démarrage
+		if ($this->getConfiguration('connexionMode', 'nut') === 'nut' && self::deamon_info()['state'] === 'ok') {
 			self::sendToDaemon([
 				'action'    => 'remove_device',
 				'eqLogicId' => $this->getId(),

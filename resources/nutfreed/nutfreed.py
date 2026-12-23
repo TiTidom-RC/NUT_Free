@@ -514,7 +514,8 @@ class Loops:
                     time.sleep(cycle)
                     continue
 
-                if not isinstance(message, dict) or not secrets.compare_digest(str(message.get('apikey', '')), myConfig.apiKey):
+                # Octets : avec du texte, compare_digest lève une erreur sur un caractère accentué au lieu de refuser
+                if not isinstance(message, dict) or not secrets.compare_digest(str(message.get('apikey', '')).encode(), myConfig.apiKey.encode()):
                     logging.error('[DAEMON][SOCKET] Invalid API key, message ignored')
                     time.sleep(cycle)
                     continue

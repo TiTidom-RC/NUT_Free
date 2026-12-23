@@ -52,6 +52,20 @@ class SetDevicesTest(unittest.TestCase):
         self.assertIn('[garage] Device ignored', logs.output[0])
         self.assertNotIn('motdepasse', logs.output[0])
 
+    def testOrderWithAnotherKeyIsRefusedAndTheNextOneIsRead(self):
+        """ Clé avec un caractère accentué comprise : la boucle des ordres continue """
+        for apiKey in ('AutreCle', 'clé'):
+            with self.subTest(apiKey), self.assertLogs(level='ERROR') as logs:
+                myConfig.IS_ENDING = False
+                myConfig.devices = {}
+                JEEDOM_SOCKET_MESSAGE.put(json.dumps({'action': 'set_devices', 'devices': [{'eqLogicId': 1}], 'apikey': apiKey}).encode())
+                JEEDOM_SOCKET_MESSAGE.put(json.dumps({'action': 'set_devices', 'devices': [{'eqLogicId': 2}], 'apikey': API_KEY}).encode())
+                with mock.patch.object(nutfreed.time, 'sleep', side_effect=lambda _: setattr(myConfig, 'IS_ENDING', JEEDOM_SOCKET_MESSAGE.empty() and bool(myConfig.devices))):
+                    Loops.eventsFromJeedom(0)
+                self.assertEqual(['2'], list(myConfig.devices))
+                self.assertEqual(1, len(logs.output))
+                self.assertIn('Invalid API key', logs.output[0])
+
 
 if __name__ == '__main__':
     unittest.main()
