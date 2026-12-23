@@ -339,7 +339,7 @@ def queryDevice(device: NutDevice) -> dict[str, str]:
 def _reportActionFailure(device: NutDevice, action: str, error: Exception) -> None:
     """
     Action refusée par le serveur NUT ou en échec : journalisée, et renvoyée à Jeedom avec son motif. Le plugin en fait
-    une erreur et la valeur de « Retour Commande », comme en mode SSH (Nut_free::reportActionFailure).
+    une erreur et la valeur de « Retour Commande » (jeeNut_free.php).
     """
     logging.error('[DAEMON][%s] %s failed: %s', device.name, action, error)
     Comm.sendToJeedom.send_change_immediate({

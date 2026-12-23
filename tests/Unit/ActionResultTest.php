@@ -6,8 +6,8 @@ use NutFree\Tests\Support\NutFreeTestCase;
 use NutFree\Tests\Support\SshProbe;
 
 /**
- * Résultat d'une action sur l'onduleur (commande ou réglage) : « Retour Commande » (cmd_result) mise à jour, réussite ou
- * échec, et un échec en erreur dans le log du plugin (le Core en fait un message), de la même façon dans les deux modes.
+ * Résultat d'une action sur l'onduleur (commande ou réglage) en mode SSH : « Retour Commande » (cmd_result) mise à jour,
+ * réussite ou échec.
  * Envoi par le démon en mode NUT : test_actions.py.
  */
 final class ActionResultTest extends NutFreeTestCase {
@@ -62,18 +62,7 @@ final class ActionResultTest extends NutFreeTestCase {
                 $this->assertStringContainsString($nutName, $e->getMessage());
             }
             $this->assertSame($nutName . ' → KO: exit code 1 (stderr: Error: Access denied)', $result->execCmd());
-            $this->assertCount(1, $this->logMessagesContaining('] ' . $nutName . ' failed: exit code 1', 'Nut_free', 'error'));
+            $this->assertSame([], $this->logMessages('Nut_free', 'error'), 'erreur écrite par le Core');
         }
-    }
-
-    public function testFailureIsReportedTheSameWayInBothModes(): void {
-        // Mode NUT : échec reçu du démon (jeeNut_free.php)
-        $eqLogic = self::equipment(['connexionMode' => 'nut']);
-        $result = self::resultCommand($eqLogic);
-
-        $eqLogic->reportActionFailure('beeper.disable', 'ERR ACCESS-DENIED');
-
-        $this->assertSame('beeper.disable → KO: ERR ACCESS-DENIED', $result->execCmd());
-        $this->assertSame(['[onduleur de test] beeper.disable failed: ERR ACCESS-DENIED'], $this->logMessages('Nut_free', 'error'));
     }
 }

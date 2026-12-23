@@ -6,7 +6,7 @@ use NutFree\Tests\Support\NutFreeTestCase;
 
 /**
  * Action en mode SSH qui ne peut pas aboutir (ici SSH Manager désactivé) : l'erreur affichée (dashboard, scénario) est
- * une phrase traduite suivie du motif, le log reçoit le motif en anglais.
+ * une phrase traduite suivie du motif. Le Core l'écrit lui-même en erreur dans le log (cmd::execCmd) : pas de seconde ligne.
  */
 final class SshActionFailureTest extends NutFreeTestCase {
     private static function action(array $configuration): \Nut_freeCmd {
@@ -32,7 +32,7 @@ final class SshActionFailureTest extends NutFreeTestCase {
         } catch (\Exception $e) {
             $this->assertSame('Commande beeper.disable en échec : SSH Manager plugin not enabled (required for SSH mode)', $e->getMessage());
         }
-        $this->assertSame(['[onduleur de test] beeper.disable failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
+        $this->assertSame([], $this->logMessages('Nut_free', 'error'), 'erreur écrite par le Core');
     }
 
     public function testWritableVariable(): void {
@@ -45,6 +45,6 @@ final class SshActionFailureTest extends NutFreeTestCase {
         } catch (\Exception $e) {
             $this->assertSame('Réglage battery.charge.low en échec : SSH Manager plugin not enabled (required for SSH mode)', $e->getMessage());
         }
-        $this->assertSame(['[onduleur de test] battery.charge.low failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
+        $this->assertSame([], $this->logMessages('Nut_free', 'error'), 'erreur écrite par le Core');
     }
 }

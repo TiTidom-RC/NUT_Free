@@ -112,7 +112,9 @@ try {
         foreach ($data['actionFailed'] as $eqLogicId => $failure) {
             $eqLogic = Nut_free::byId($eqLogicId);
             if ($eqLogic instanceof Nut_free) {
-                $eqLogic->reportActionFailure($failure['action'], Nut_free::maskSecrets($failure['reason']));
+                $reason = Nut_free::maskSecrets($failure['reason']);
+                log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] ' . $failure['action'] . ' failed: ' . $reason);
+                $eqLogic->checkAndUpdateCmd('cmd_result', $failure['action'] . ' → KO: ' . $reason);
                 $eqLogic->refreshWidget();
             }
         }
