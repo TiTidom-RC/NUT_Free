@@ -3,6 +3,7 @@
 namespace NutFree\Tests\Unit;
 
 use NutFree\Tests\Support\NutFreeTestCase;
+use NutFree\Tests\Support\SshProbe;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -10,43 +11,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * OK au relevé réussi suivant. Une action en échec ne la change pas.
  */
 final class SshConnectionStateTest extends NutFreeTestCase {
-    /**
-     * Équipement en mode SSH, « Connexion » à OK, dont les commandes reçoivent les réponses données.
-     *
-     * @param array<string, string> $configuration
-     * @param array<string, string|\Throwable> $answers sortie de chaque commande (libellé), ou erreur de SSH Manager
-     */
-    private static function sshEquipment(array $configuration, array $answers = []): \Nut_free {
-        $eqLogic = new class extends \Nut_free {
-            /** @var array<string, string|\Throwable> */
-            public array $_answers = [];
-
-            public function runSSH(string $sshHostId, string $label, string $command, array $secrets = []): \sshmanager_commandResult {
-                $answer = $this->_answers[$label] ?? new \Exception('commande inattendue : ' . $label);
-                if ($answer instanceof \Throwable) {
-                    throw $answer;
-                }
-                return new \sshmanager_commandResult($label, \sshmanager_commandStatus::Completed, $answer, '', 0, 0.01);
-            }
-        };
-        $eqLogic->_answers = $answers;
-        $eqLogic->setName('onduleur de test');
-        $eqLogic->setEqType_name('Nut_free');
-        $eqLogic->setIsEnable(1);
-        foreach ($configuration + ['connexionMode' => 'ssh', 'SSHHostId' => '1'] as $key => $value) {
-            $eqLogic->setConfiguration($key, $value);
-        }
-        $eqLogic->save();
-        $cnx = new \Nut_freeCmd();
-        $cnx->setLogicalId('cnx');
-        $cnx->setName('Connexion');
-        $cnx->setEqLogic_id($eqLogic->getId());
-        $cnx->setType('info');
-        $cnx->save();
-        $cnx->event('OK');
-        return $eqLogic;
-    }
-
     /**
      * @return iterable<string, array{array<string, string>, array<string, string|\Throwable>}>
      */
@@ -64,26 +28,26 @@ final class SshConnectionStateTest extends NutFreeTestCase {
      */
     #[DataProvider('failedCollections')]
     public function testFailedCollectionSetsTheConnectionToKo(array $configuration, array $answers): void {
-        $eqLogic = self::sshEquipment($configuration, $answers);
+        $eqLogic = SshProbe::create($configuration, $answers);
 
         $eqLogic->getInfosSSH();
 
-        $this->assertSame('KO', $eqLogic->getCmd('info', 'cnx')->execCmd());
+        $this->assertSame('KO', $eqLogic->connection());
     }
 
     public function testConnectionIsBackToOkAfterASuccessfulCollection(): void {
-        $eqLogic = self::sshEquipment([], ['upsc-list' => new \Exception('connection refused')]);
+        $eqLogic = SshProbe::create([], ['upsc-list' => new \Exception('connection refused')]);
         $eqLogic->getInfosSSH();
-        $this->assertSame('KO', $eqLogic->getCmd('info', 'cnx')->execCmd());
+        $this->assertSame('KO', $eqLogic->connection());
 
-        $eqLogic->_answers = ['upsc-list' => 'ups', 'upsc' => 'ups.status: OL'];
+        $eqLogic->answer(['upsc-list' => 'ups', 'upsc' => 'ups.status: OL']);
         $eqLogic->getInfosSSH();
 
-        $this->assertSame('OK', $eqLogic->getCmd('info', 'cnx')->execCmd());
+        $this->assertSame('OK', $eqLogic->connection());
     }
 
     public function testFailedActionLeavesTheConnectionUnchanged(): void {
-        $eqLogic = self::sshEquipment([], ['upsc-list' => new \Exception('connection refused')]);
+        $eqLogic = SshProbe::create([], ['upsc-list' => new \Exception('connection refused')]);
         $action = new \Nut_freeCmd();
         $action->setEqLogic_id($eqLogic->getId());
         $action->setType('action');
@@ -94,7 +58,7 @@ final class SshConnectionStateTest extends NutFreeTestCase {
             $action->execute();
             $this->fail('Commande acceptée');
         } catch (\Exception) {
-            $this->assertSame('OK', $eqLogic->getCmd('info', 'cnx')->execCmd());
+            $this->assertSame('OK', $eqLogic->connection());
         }
     }
 }

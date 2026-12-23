@@ -11,7 +11,7 @@ from unittest import mock
 from PyNUTClient.PyNUT import PyNUTError
 
 import nutfreed
-from nutfreed import Loops, NutDevice, _nutGetVar, _reportConnection
+from nutfreed import Loops, NutDevice, _nutGetVar, _reportConnection, _resolveUpsName
 from tests.test_nutclient import FakeNutServer
 from utils import Comm
 
@@ -63,6 +63,65 @@ class ConnectionStateTest(unittest.TestCase):
             _reportConnection(static, 'ERR UNKNOWN-UPS')
         self.assertIsNone(detected.resolvedUpsName, 'auto-détection : nouvelle détection à la lecture suivante')
         self.assertEqual(static.resolvedUpsName, 'ups', 'nom saisi : gardé')
+
+
+class RenamedUpsTest(unittest.TestCase):
+    """ Onduleur renommé ou remplacé : de nouveau détecté si le serveur n'en déclare qu'un ; une action ne change jamais
+    d'onduleur """
+
+    def setUp(self):
+        self.client = mock.Mock()
+        for target, name, value in ((Comm, 'sendToJeedom', mock.Mock()), (nutfreed, '_nutClient', mock.Mock(return_value=self.client))):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def lostUps(self, *serverNames: str) -> NutDevice:
+        """ Onduleur « ups1 » détecté, puis lecture en échec : le serveur déclare maintenant serverNames """
+        ups = device()
+        ups.resolvedUpsName = None
+        self.client.GetUPSList.return_value = {b'ups1': b''}
+        self.assertEqual('ups1', _resolveUpsName(ups))
+        with self.assertLogs(level='ERROR'):
+            _reportConnection(ups, 'ERR UNKNOWN-UPS')
+        self.client.GetUPSList.return_value = {name.encode(): b'' for name in serverNames}
+        return ups
+
+    def testOnlyUpsOfTheServerIsUsed(self):
+        ups = self.lostUps('nouveau')
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertEqual('nouveau', _resolveUpsName(ups))
+        self.assertEqual(1, len(logs.records))
+        self.assertIn('UPS "ups1" is no longer on the NUT server: now using "nouveau"', logs.output[0])
+
+    def testSeveralUpsLeaveTheChoiceToTheUser(self):
+        ups = self.lostUps('a', 'b')
+        with self.assertLogs(level='WARNING') as logs:
+            for _ in range(3):
+                with self.assertRaisesRegex(PyNUTError, 'no longer on the NUT server, which declares 2 UPS'):
+                    _resolveUpsName(ups)
+        self.assertEqual(1, len(logs.records), 'un seul avertissement')
+        self.assertIn('(a, b): disable auto-detection and enter the name of the right one', logs.output[0])
+
+    def testKnownUpsIsKeptWhateverItsPosition(self):
+        ups = self.lostUps('a', 'ups1')
+        with self.assertNoLogs(level='WARNING'):
+            self.assertEqual('ups1', _resolveUpsName(ups))
+
+    def testFirstDetectionTakesTheFirstUps(self):
+        ups = device()
+        ups.resolvedUpsName = None
+        self.client.GetUPSList.return_value = {b'a': b'', b'b': b''}
+        with self.assertLogs(level='INFO') as logs:
+            self.assertEqual('a', _resolveUpsName(ups))
+        self.assertIn('2 UPS on the NUT server (a, b): using a', logs.output[0])
+
+    def testActionNeverChangesUps(self):
+        ups = self.lostUps('autre')
+        nutfreed.runInstCmd(ups, 'shutdown.return')
+        nutfreed.runSetRwVar(ups, 'battery.charge.low', '20')
+        self.client.RunUPSCommand.assert_called_once_with('ups1', 'shutdown.return')
+        self.client.SetRWVar.assert_called_once_with('ups1', 'battery.charge.low', '20')
 
 
 class StopAfterFirstWait(threading.Event):

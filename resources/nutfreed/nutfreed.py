@@ -89,6 +89,8 @@ class NutDevice:
     nutUsername: str | None = None  # username upsd (None = pas d'authentification)
     nutPassword: str | None = None  # mot de passe upsd (None = pas d'authentification)
     resolvedUpsName: str | None = None  # nom résolu et mis en cache après la première détection
+    detectedUpsName: str | None = None  # dernier nom auto-détecté, gardé après un échec de lecture (voir _selectUps)
+    upsChoiceNeeded: bool = False       # plusieurs onduleurs possibles : avertissement déjà écrit
     connectionOk: bool | None = None    # dernière lecture de l'onduleur réussie ou non (None : pas encore lu)
 
     @classmethod
@@ -110,13 +112,48 @@ class NutDevice:
 
 # ---------------------------------------------------------------------------
 
+def _selectUps(device: NutDevice, names: list[str]) -> str:
+    """
+    Onduleur retenu parmi ceux du serveur (auto-détection) :
+    - première détection : le premier ; les autres, s'il y en a, sont cités dans le log ;
+    - onduleur déjà connu : lui-même s'il est encore déclaré, sinon le seul onduleur du serveur (renommé ou remplacé).
+      S'il y en a plusieurs, aucun (exception, un seul avertissement) : une action pourrait partir vers le mauvais.
+    Même règle en mode SSH : Nut_free::upsFromList().
+    """
+    known = device.detectedUpsName
+    if known is None:
+        if len(names) > 1:
+            logging.info('[DAEMON][%s] %d UPS on the NUT server (%s): using %s; to choose another one, disable auto-detection and enter its name',
+                         device.name, len(names), ', '.join(names), names[0])
+        return names[0]
+    if known in names:
+        return known
+    if len(names) > 1:
+        reason = (f'UPS "{known}" is no longer on the NUT server, which declares {len(names)} UPS ({", ".join(names)}): '
+                  'disable auto-detection and enter the name of the right one')
+        if not device.upsChoiceNeeded:
+            device.upsChoiceNeeded = True
+            logging.warning('[DAEMON][%s] %s', device.name, reason)
+        raise PyNUTError(reason)
+    logging.warning('[DAEMON][%s] UPS "%s" is no longer on the NUT server: now using "%s"', device.name, known, names[0])
+    return names[0]
+
+
+def _actionUpsName(device: NutDevice) -> str:
+    """
+    Onduleur d'une action (instcmd, écriture d'une variable) : celui déjà connu, même après un échec de lecture. Une
+    action ne part jamais vers un autre onduleur ; c'est la lecture suivante qui en détecte un nouveau.
+    """
+    return device.resolvedUpsName or device.detectedUpsName or _resolveUpsName(device)
+
+
 def _resolveUpsName(device: NutDevice) -> str:
     """
     Retourne le nom UPS effectif pour ce device.
     Si déjà résolu (cache), retourne directement sans connexion.
     Sinon appelle GetUPSList() via PyNUTClient et met en cache le résultat (oublié après un échec de lecture, voir
     _reportConnection).
-    Lève une exception si le nom ne peut pas être obtenu (serveur injoignable, aucun onduleur déclaré).
+    Lève une exception si le nom ne peut pas être obtenu (serveur injoignable, aucun onduleur retenu, voir _selectUps).
     """
     if device.resolvedUpsName:
         return device.resolvedUpsName
@@ -130,9 +167,9 @@ def _resolveUpsName(device: NutDevice) -> str:
     upsList = _nutClient(device).GetUPSList()
     if not upsList:
         raise PyNUTError('no UPS declared on the NUT server')
-    first_key = next(iter(upsList))
-    upsName = first_key.decode('ascii') if isinstance(first_key, bytes) else first_key
-    device.resolvedUpsName = upsName
+    upsName = _selectUps(device, [_nutToStr(name) for name in upsList])
+    device.resolvedUpsName = device.detectedUpsName = upsName
+    device.upsChoiceNeeded = False
     logging.debug('[DAEMON][%s] UPS auto-detected and cached: %s', device.name, upsName)
     return device.resolvedUpsName
 
@@ -311,7 +348,7 @@ def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
     via PyNUTClient.RunUPSCommand, puis renvoie le résultat à Jeedom via le callback.
     """
     try:
-        _nutClient(device).RunUPSCommand(_resolveUpsName(device), nutInstCmd)
+        _nutClient(device).RunUPSCommand(_actionUpsName(device), nutInstCmd)
         result = f'{nutInstCmd} → OK'
         logging.info('[DAEMON][%s] runInstCmd() %s :: OK', device.name, nutInstCmd)
     except Exception as e:
@@ -440,7 +477,7 @@ def runSetRwVar(device: NutDevice, nutRwVar: str, value: str) -> None:
     toute dérivation (_min) est traitée côté PHP via derivedFrom (jeeNut_free.php).
     """
     try:
-        _nutClient(device).SetRWVar(_resolveUpsName(device), nutRwVar, value)
+        _nutClient(device).SetRWVar(_actionUpsName(device), nutRwVar, value)
         result = f'{nutRwVar} → OK ({value})'
         logging.info('[DAEMON][%s] runSetRwVar() %s = %s :: OK', device.name, nutRwVar, value)
         # Mettre à jour la commande info correspondante avec la nouvelle valeur

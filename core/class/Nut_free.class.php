@@ -1109,6 +1109,13 @@ class Nut_free extends eqLogic {
     }
 
     /**
+     * Le serveur NUT répond qu'il ne connaît pas l'onduleur demandé (« Error: Unknown UPS » d'upsc).
+     */
+    private static function isUnknownUps(sshmanager_commandResult $result): bool {
+        return $result->status === sshmanager_commandStatus::Completed && !$result->isSuccess() && str_contains($result->errorOutput, 'Unknown UPS');
+    }
+
+    /**
      * Sortie d'erreur d'une commande NUT, sans la ligne « Init SSL without certificate database » (information des
      * clients NUT, écrite même en cas de succès), sur une seule ligne.
      */
@@ -1177,37 +1184,55 @@ class Nut_free extends eqLogic {
             return $ups;
         }
         try {
-            $ups = $this->detectUpsSSH($sshHostId);
+            return $this->detectUpsSSH($sshHostId);
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] UPS auto-detection failed: ' . self::maskSecrets($e->getMessage()));
             return '';
         }
-        $this->setConfiguration('upsDetected', $ups);
-        $this->save(true);
+    }
+
+    /**
+     * Détecte l'onduleur sur le serveur NUT (upsc -l, voir upsFromList) et enregistre son nom (clé upsDetected).
+     *
+     * @param string $sshHostId ID de l'hôte SSH Manager
+     * @throws Exception commande en échec, ou aucun onduleur retenu
+     */
+    public function detectUpsSSH(string $sshHostId): string {
+        $known = trim($this->getConfiguration('upsDetected', ''));
+        $ups = self::upsFromList(self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l')), $this->getName(), $known);
+        if ($ups !== $known) {
+            $this->setConfiguration('upsDetected', $ups);
+            $this->save(true);
+        }
         return $ups;
     }
 
     /**
-     * Détecte l'onduleur sur le serveur NUT (upsc -l, voir upsFromList).
-     *
-     * @param string $sshHostId ID de l'hôte SSH Manager
-     * @throws Exception commande en échec, ou aucun onduleur sur le serveur
-     */
-    public function detectUpsSSH(string $sshHostId): string {
-        return self::upsFromList(self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l')), $this->getName());
-    }
-
-    /**
-     * Onduleur retenu dans la liste de upsc -l (un nom par ligne) : le premier. Les autres, s'il y en a, sont cités
-     * dans le log : l'auto-détection désactivée permet d'en choisir un.
+     * Onduleur retenu dans la liste de upsc -l (un nom par ligne) :
+     * - première détection : le premier ; les autres, s'il y en a, sont cités dans le log (l'auto-détection désactivée
+     *   permet d'en choisir un) ;
+     * - onduleur déjà connu : lui-même s'il est encore dans la liste, sinon le seul onduleur du serveur (renommé ou
+     *   remplacé). S'il y en a plusieurs, aucun : une action pourrait partir vers le mauvais onduleur.
+     * Même règle en mode NUT : _selectUps() du démon.
      *
      * @param string $equipment nom de l'équipement, pour le log
-     * @throws Exception aucun onduleur dans la liste
+     * @param string $known onduleur déjà détecté, vide si aucun
+     * @throws Exception aucun onduleur retenu
      */
-    public static function upsFromList(string $list, string $equipment): string {
+    public static function upsFromList(string $list, string $equipment, string $known = ''): string {
         $names = array_values(array_filter(array_map('trim', explode("\n", $list)), fn($name) => $name !== ''));
         if ($names === []) {
             throw new Exception('no UPS declared on the NUT server');
+        }
+        if ($known !== '') {
+            if (in_array($known, $names, true)) {
+                return $known;
+            }
+            if (count($names) > 1) {
+                throw new Exception(sprintf('UPS "%s" is no longer on the NUT server, which declares %d UPS (%s): disable auto-detection and enter the name of the right one', $known, count($names), implode(', ', $names)));
+            }
+            log::add('Nut_free', 'warning', '[' . $equipment . '] UPS "' . $known . '" is no longer on the NUT server: now using "' . $names[0] . '"');
+            return $names[0];
         }
         if (count($names) > 1) {
             log::add('Nut_free', 'info', '[' . $equipment . '] ' . sprintf('%d UPS on the NUT server (%s): using %s; to choose another one, disable auto-detection and enter its name', count($names), implode(', ', $names), $names[0]));
@@ -1251,10 +1276,6 @@ class Nut_free extends eqLogic {
                 $ups = $this->detectUpsSSH($sshHostId);
             } catch (\Throwable $e) {
                 throw new \Exception('UPS auto-detection failed: ' . $e->getMessage());
-            }
-            if ($ups !== trim($this->getConfiguration('upsDetected', ''))) {
-                $this->setConfiguration('upsDetected', $ups);
-                $this->save(true);
             }
         }
 
@@ -1415,7 +1436,13 @@ class Nut_free extends eqLogic {
 
         // --- Collecte unique de toutes les variables NUT (1 seul appel SSH) ---
         try {
-            $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
+            $result = $this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups));
+            // Onduleur renommé ou remplacé (auto-détection) : détecté de nouveau, puis lu dans le même relevé
+            if (self::isUnknownUps($result) && $this->getConfiguration('upsAutoSelect', 'auto') !== 'manual') {
+                $ups = $this->detectUpsSSH($sshHostId);
+                $result = $this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups));
+            }
+            $allVarsRaw = self::sshOutput($result);
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] upsc failed: ' . self::maskSecrets($e->getMessage()));
             $this->setConnectionState('KO');

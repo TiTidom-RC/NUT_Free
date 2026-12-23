@@ -44,6 +44,7 @@ require_once $sshManager . '/tests/Support/SshTestEnv.php';
 require_once $sshManager . '/tests/Support/HostFactory.php';
 require_once $sshManager . '/tests/Support/SshManagerTestCase.php';
 require_once __DIR__ . '/Support/NutFreeTestCase.php';
+require_once __DIR__ . '/Support/SshProbe.php';
 
 /**
  * Supprime l'arborescence de test. Un lien symbolique est supprimé sans être suivi : le vendor/ de SSH Manager n'est
