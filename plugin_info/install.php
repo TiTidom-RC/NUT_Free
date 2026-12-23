@@ -78,6 +78,7 @@ function Nut_free_post_plugin_install(): void {
             $pluginDir . '/.gitattributes',
             $pluginDir . '/.gitignore',
             $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/README.md',
             $pluginDir . '/phpstan.neon.dist',
             $pluginDir . '/.flake8',
             $pluginDir . '/ruff.toml',
