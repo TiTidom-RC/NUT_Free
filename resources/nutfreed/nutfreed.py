@@ -773,7 +773,8 @@ def shutdown(exitCode: int = 0) -> None:
         logging.error('[DAEMON] Shutdown :: Socket close error :: %s', e)
     logging.debug('[DAEMON] Shutdown :: Removing PID :: %s', myConfig.pidFile)
     try:
-        if myConfig.pidFile:
+        # Fichier d'un autre démon (démarrage refusé, port déjà pris) : laissé, sinon Jeedom croirait l'autre arrêté
+        if myConfig.pidFile and Path(myConfig.pidFile).read_text(encoding='ascii').strip() == str(os.getpid()):
             Path(myConfig.pidFile).unlink()
             logging.debug('[DAEMON] Shutdown :: PID removed')
     except FileNotFoundError:

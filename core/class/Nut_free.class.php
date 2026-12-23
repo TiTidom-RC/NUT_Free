@@ -1569,11 +1569,9 @@ class Nut_free extends eqLogic {
     }
 
     public static function deamon_start(): bool {
-        $daemonInfo = self::deamon_info();
-        if ($daemonInfo['state'] === 'ok') {
-            log::add('Nut_free', 'info', '[DAEMON] Already running, stopping it first');
-            self::deamon_stop();
-        }
+        // Toujours, même si le démon est vu arrêté : un démon sans fichier PID garderait le port, et aucun autre ne
+        // pourrait démarrer
+        self::deamon_stop();
 
         try {
             self::getPythonDepFromRequirements();

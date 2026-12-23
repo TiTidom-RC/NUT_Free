@@ -5,6 +5,8 @@ Lancement depuis resources/nutfreed :  python -m unittest discover -s tests -t .
 import logging
 import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -70,10 +72,51 @@ class SocketTest(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1.5)
 
 
+class SecondDaemonTest(unittest.TestCase):
+    """ Deux démons lancés en même temps (vrais processus) : le second trouve le port pris et s'arrête, sans supprimer le
+    fichier PID du premier, sinon Jeedom le croirait arrêté et ne pourrait plus en lancer un """
+
+    def start(self) -> subprocess.Popen:
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'nutfreed.py')
+        daemon = subprocess.Popen([sys.executable, script, '--socketport', str(self.port), '--callback', 'http://127.0.0.1:1',
+                                   '--apikey', API_KEY, '--loglevel', 'error', '--pid', self.pidFile],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+        return daemon
+
+    def writtenPid(self) -> str:
+        with open(self.pidFile, encoding='ascii') as file:
+            return file.read().strip()
+
+    def testSecondDaemonLeavesTheFirstOneRunning(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            self.port = probe.getsockname()[1]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pidFile = os.path.join(folder.name, 'deamon.pid')
+
+        first = self.start()
+        deadline = time.monotonic() + 10
+        while not (os.path.exists(self.pidFile) and self.writtenPid()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(str(first.pid), self.writtenPid())
+
+        self.assertEqual(1, self.start().wait(timeout=10))
+        self.assertIsNone(first.poll(), 'le premier démon tourne toujours')
+        self.assertEqual(str(first.pid), self.writtenPid())
+
+        first.terminate()
+        self.assertEqual(0, first.wait(timeout=10))
+        self.assertFalse(os.path.exists(self.pidFile), 'le premier démon supprime son propre fichier')
+
+
 class ShutdownTest(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, nutfreed.myConfig, 'IS_ENDING', False)
         pidFile = tempfile.NamedTemporaryFile(delete=False)
+        pidFile.write(b'%d\n' % os.getpid())
         pidFile.close()
         self.pidFile = pidFile.name
         self.addCleanup(lambda: os.path.exists(self.pidFile) and os.remove(self.pidFile))
@@ -95,6 +138,12 @@ class ShutdownTest(unittest.TestCase):
 
     def testFatalErrorExitsWithCodeOne(self):
         self.shutdown(1).assert_called_once_with(1)
+
+    def testPidFileOfAnotherDaemonIsKept(self):
+        with open(self.pidFile, 'w', encoding='ascii') as file:
+            file.write('1\n')
+        self.shutdown(1)
+        self.assertTrue(os.path.exists(self.pidFile))
 
     def testExitFromAnotherThread(self):
         """ Arrêt demandé par le thread des ordres (action shutdown) : os._exit est bien appelé depuis ce thread """
