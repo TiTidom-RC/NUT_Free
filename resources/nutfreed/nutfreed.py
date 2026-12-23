@@ -336,6 +336,17 @@ def queryDevice(device: NutDevice) -> dict[str, str]:
     return results
 
 
+def _reportActionFailure(device: NutDevice, action: str, error: Exception) -> None:
+    """
+    Action refusée par le serveur NUT ou en échec : journalisée, et renvoyée à Jeedom avec son motif. Le plugin en fait
+    une erreur et la valeur de « Retour Commande », comme en mode SSH (Nut_free::reportActionFailure).
+    """
+    logging.error('[DAEMON][%s] %s failed: %s', device.name, action, error)
+    Comm.sendToJeedom.send_change_immediate({
+        'actionFailed': {device.eqLogicId: {'action': action, 'reason': str(error)}}
+    })
+
+
 def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
     """
     Exécute une commande instcmd NUT (beeper.disable, test.battery.start.quick, etc.)
@@ -346,8 +357,8 @@ def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
         result = f'{nutInstCmd} → OK'
         logging.info('[DAEMON][%s] runInstCmd() %s :: OK', device.name, nutInstCmd)
     except Exception as e:
-        result = f'{nutInstCmd} → ERR: {e}'
-        logging.error('[DAEMON][%s] runInstCmd() %s :: %s', device.name, nutInstCmd, e)
+        _reportActionFailure(device, nutInstCmd, e)
+        return
     # Renvoi du résultat à Jeedom (commande cmd_result) via le callback standard
     Comm.sendToJeedom.send_change_immediate({
         'update': {device.eqLogicId: {'cmd_result': result}}
@@ -482,11 +493,7 @@ def runSetRwVar(device: NutDevice, nutRwVar: str, value: str) -> None:
         })
         return
     except Exception as e:
-        result = f'{nutRwVar} → ERR: {e}'
-        logging.error('[DAEMON][%s] runSetRwVar() %s :: %s', device.name, nutRwVar, e)
-    Comm.sendToJeedom.send_change_immediate({
-        'update': {device.eqLogicId: {'cmd_result': result}}
-    })
+        _reportActionFailure(device, nutRwVar, e)
 
 
 # ---------------------------------------------------------------------------

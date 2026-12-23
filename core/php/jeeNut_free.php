@@ -107,6 +107,17 @@ try {
         Nut_free::storeDaemonUps($data['upsDetected']);
     }
 
+    // ----- Actions en échec -----
+    if (isset($data['actionFailed']) && is_array($data['actionFailed'])) {
+        foreach ($data['actionFailed'] as $eqLogicId => $failure) {
+            $eqLogic = Nut_free::byId($eqLogicId);
+            if ($eqLogic instanceof Nut_free) {
+                $eqLogic->reportActionFailure($failure['action'], Nut_free::maskSecrets($failure['reason']));
+                $eqLogic->refreshWidget();
+            }
+        }
+    }
+
     // ----- Traitement des mises à jour -----
     if (!isset($data['update']) || !is_array($data['update'])) {
         log::add('Nut_free', 'debug', '[CALLBACK] No "update" key in payload');

@@ -32,7 +32,7 @@ final class SshActionFailureTest extends NutFreeTestCase {
         } catch (\Exception $e) {
             $this->assertSame('Commande beeper.disable en échec : SSH Manager plugin not enabled (required for SSH mode)', $e->getMessage());
         }
-        $this->assertSame(['[onduleur de test] upscmd failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
+        $this->assertSame(['[onduleur de test] beeper.disable failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
     }
 
     public function testWritableVariable(): void {
@@ -45,6 +45,6 @@ final class SshActionFailureTest extends NutFreeTestCase {
         } catch (\Exception $e) {
             $this->assertSame('Réglage battery.charge.low en échec : SSH Manager plugin not enabled (required for SSH mode)', $e->getMessage());
         }
-        $this->assertSame(['[onduleur de test] upsrw-set failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
+        $this->assertSame(['[onduleur de test] battery.charge.low failed: SSH Manager plugin not enabled (required for SSH mode)'], $this->logMessages('Nut_free', 'error'));
     }
 }

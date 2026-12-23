@@ -617,6 +617,18 @@ class Nut_free extends eqLogic {
 	}
 
 	/**
+	 * Action sur l'onduleur (commande ou réglage) en échec, dans les deux modes : erreur dans le log du plugin, dont le
+	 * Core fait un message, et motif dans « Retour Commande ».
+	 *
+	 * @param string $action commande ou variable NUT
+	 * @param string $reason motif, secrets masqués
+	 */
+	public function reportActionFailure(string $action, string $reason): void {
+		log::add('Nut_free', 'error', '[' . $this->getName() . '] ' . $action . ' failed: ' . $reason);
+		$this->checkAndUpdateCmd('cmd_result', $action . ' → KO: ' . $reason);
+	}
+
+	/**
 	 * Sauvegarde refusée : motif écrit aussi dans le log, car le Core ignore ce refus quand il réactive les équipements
 	 * avec le plugin (l'équipement reste alors désactivé).
 	 *
@@ -1755,9 +1767,10 @@ class Nut_freeCmd extends cmd {
 
     /**
      * Action NUT par SSH (upsrw -s, upscmd) sur l'onduleur de l'équipement : texte de son résultat (voir actionResult).
-     * Un échec est journalisé avec son motif en anglais ; l'erreur affichée (dashboard, scénario) est la phrase traduite
-     * $failure, suivie de ce motif.
+     * Un échec est signalé avec son motif (voir Nut_free::reportActionFailure) ; l'erreur affichée (dashboard, scénario)
+     * est la phrase traduite $failure, suivie de ce motif.
      *
+     * @param string $action commande ou variable NUT, pour le log et « Retour Commande »
      * @param string $label nom de la commande dans le log de SSH Manager
      * @param callable(string, string): string $command commande, à partir du nom de l'onduleur et des arguments
      *     d'authentification NUT (voir Nut_free::nutAuthSSH)
@@ -1766,7 +1779,7 @@ class Nut_freeCmd extends cmd {
      *     en même temps que les identifiants, un mot-clé qu'elles contiennent n'est donc jamais remplacé
      * @throws Exception action en échec, message traduit
      */
-    private static function runActionSSH(Nut_free $eqLogic, string $label, callable $command, string $failure, array $values = []): string {
+    private static function runActionSSH(Nut_free $eqLogic, string $action, string $label, callable $command, string $failure, array $values = []): string {
         try {
             if (($missing = Nut_free::sshManagerMissing()) !== null) {
                 throw new Exception($missing);
@@ -1783,7 +1796,7 @@ class Nut_freeCmd extends cmd {
             return self::actionResult($eqLogic->runSSH($sshHostId, $label, $command($ups, $authArgs), $authSecrets + $values));
         } catch (\Throwable $e) {
             $reason = Nut_free::maskSecrets($e->getMessage());
-            log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] ' . $label . ' failed: ' . $reason);
+            $eqLogic->reportActionFailure($action, $reason);
             throw new Exception($failure . ' : ' . $reason);
         }
     }
@@ -1843,21 +1856,19 @@ class Nut_freeCmd extends cmd {
                 // Mode SSH : upsrw -s var=value [-u user -p pass] <ups>
                 $result = self::runActionSSH(
                     $eqLogic,
+                    $nutRwVar,
                     'upsrw-set',
                     fn(string $ups, string $authArgs) => 'upsrw -s #nutsetting#' . $authArgs . ' ' . Nut_free::shellQuote($ups),
                     sprintf(__('Réglage %s en échec', __FILE__), $nutRwVar),
                     ['#nutsetting#' => $nutRwVar . '=' . $value]
                 );
                 log::add('Nut_free', 'debug', '[' . $equipment . '] setrwvar result ' . $nutRwVar . '=' . $value . ' : ' . $result);
-                // Mise à jour immédiate : commande info correspondante + cmd_result
+                $eqLogic->checkAndUpdateCmd('cmd_result', $nutRwVar . ' → ' . ($result ?: 'OK') . ' (' . $value . ')');
+                // Mise à jour immédiate de la commande info correspondante
                 $mappedId = str_replace('.', '_', $nutRwVar);
                 $infoCmd  = $eqLogic->getCmd('info', $mappedId);
                 if (is_object($infoCmd)) {
                     $infoCmd->event($value);
-                }
-                $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
-                if (is_object($cmdResult)) {
-                    $cmdResult->event($nutRwVar . ' → ' . ($result ?: 'OK'));
                 }
             }
             return;
@@ -1884,15 +1895,13 @@ class Nut_freeCmd extends cmd {
         // Mode SSH : upscmd [-u user -p pass] <ups> <commande>
         $result = self::runActionSSH(
             $eqLogic,
+            $nutInstCmd,
             'upscmd',
             fn(string $ups, string $authArgs) => 'upscmd' . $authArgs . ' ' . Nut_free::shellQuote($ups) . ' ' . Nut_free::shellQuote($nutInstCmd),
             sprintf(__('Commande %s en échec', __FILE__), $nutInstCmd)
         );
         log::add('Nut_free', 'debug', '[' . $equipment . '] instcmd result ' . $nutInstCmd . ' : ' . $result);
-        $cmdResult = $eqLogic->getCmd('info', 'cmd_result');
-        if (is_object($cmdResult)) {
-            $cmdResult->event($nutInstCmd . ' → ' . ($result ?: 'OK'));
-        }
+        $eqLogic->checkAndUpdateCmd('cmd_result', $nutInstCmd . ' → ' . ($result ?: 'OK'));
         return true;
     }
 }
