@@ -132,9 +132,9 @@
 					// Connexion à l'onduleur (mode SSH ou NUT) : icône propre au mode si elle fonctionne, croix sinon
 					const okIcon = '#cnx_mode#' === 'SSH' ? 'fas fa-terminal' : 'fas fa-network-wired'
 					if ('#cnx#' === 'OK') {
-						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# OK" class="' + okIcon + ' tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
+						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# OK#cnx_ups#" class="' + okIcon + ' tooltips" style="font-size:1.1em;color:var(--al-success-color, #00FF00);"></i>'
 					} else if ('#cnx#' === 'KO') {
-						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# KO" class="fa fa-times tooltips" style="font-size:1.1em;color:var(--al-danger-color, #FF0000);"></i>'
+						iconCnx.innerHTML = '<i title="Connexion #cnx_mode# KO#cnx_ups#" class="fa fa-times tooltips" style="font-size:1.1em;color:var(--al-danger-color, #FF0000);"></i>'
 					}
 				} catch (e) {
 					console.error('[NUT_Free] Error in initIconCnx:', e)

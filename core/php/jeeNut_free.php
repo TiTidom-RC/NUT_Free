@@ -102,6 +102,11 @@ try {
         exit;
     }
 
+    // ----- Onduleurs détectés par le démon (peuvent accompagner des valeurs) -----
+    if (isset($data['upsDetected']) && is_array($data['upsDetected'])) {
+        Nut_free::storeDaemonUps($data['upsDetected']);
+    }
+
     // ----- Traitement des mises à jour -----
     if (!isset($data['update']) || !is_array($data['update'])) {
         log::add('Nut_free', 'debug', '[CALLBACK] No "update" key in payload');

@@ -527,6 +527,7 @@ class Nut_free extends eqLogic {
 			'port'        => (int) $eq->getConfiguration('nutPort', 3493),
 			'upsName'     => $eq->getConfiguration('ups', ''),
 			'autoDetect'  => ($eq->getConfiguration('upsAutoSelect', 'auto') === 'auto') ? 1 : 0,
+			'knownUps'    => $eq->usedUpsName(),
 			'nutUsername' => $eq->getConfiguration('nutUsername', ''),
 			'nutPassword' => $eq->getConfiguration('nutPassword', ''),
 		];
@@ -554,16 +555,19 @@ class Nut_free extends eqLogic {
 		if ($this->getConfiguration('upsAutoSelect', 'auto') === 'manual' && trim($this->getConfiguration('ups', '')) === '') {
 			$this->refuseSave('UPS name empty (auto-detection disabled)', __('Auto-détection désactivée : saisissez le nom de l\'UPS', __FILE__));
 		}
+		// Autre serveur, autre mode ou auto-détection changée : l'onduleur détecté est oublié (nouvelle première détection)
+		$stored = eqLogic::byId($this->getId());
+		$settings = ['connexionMode' => 'nut', 'upsAutoSelect' => 'auto', 'addressIp' => '127.0.0.1', 'nutPort' => 3493, 'SSHHostId' => ''];
+		foreach ($settings as $key => $default) {
+			if (is_object($stored) && (string) $stored->getConfiguration($key, $default) !== (string) $this->getConfiguration($key, $default)) {
+				$this->setConfiguration('upsDetected', '');
+			}
+		}
 		if ($this->getConfiguration('connexionMode', 'nut') !== 'ssh') {
 			return;
 		}
 		if (trim((string) $this->getConfiguration('SSHHostId', '')) === '') {
 			$this->refuseSave('no SSH host selected (SSH mode)', __('Mode SSH : choisissez l\'hôte SSH de l\'équipement', __FILE__));
-		}
-		// Autre hôte SSH : le nom d'onduleur détecté sur l'ancien est oublié (nouvelle détection au prochain relevé)
-		$stored = $this->getId() == '' ? null : eqLogic::byId($this->getId());
-		if (is_object($stored) && (string) $stored->getConfiguration('SSHHostId', '') !== (string) $this->getConfiguration('SSHHostId', '')) {
-			$this->setConfiguration('upsDetected', '');
 		}
 		// Contrôle du Core : getNextRunDate() renvoie false pour une expression invalide
 		$schedule = trim($this->getConfiguration('sshPollingCron', ''));
@@ -573,6 +577,42 @@ class Nut_free extends eqLogic {
 			if ($check->getNextRunDate() === false) {
 				$this->refuseSave('invalid polling schedule (' . $schedule . ')', sprintf(__('Fréquence de polling invalide : %s', __FILE__), $schedule));
 			}
+		}
+	}
+
+	/**
+	 * Onduleur utilisé par l'équipement : le nom saisi, ou le dernier nom détecté (clé upsDetected, hors du formulaire,
+	 * dans les deux modes) ; vide s'il n'est pas encore connu.
+	 */
+	public function usedUpsName(): string {
+		return trim($this->getConfiguration($this->getConfiguration('upsAutoSelect', 'auto') === 'manual' ? 'ups' : 'upsDetected', ''));
+	}
+
+	/**
+	 * Enregistre l'onduleur détecté, sans postSave (l'équipement n'est pas renvoyé au démon).
+	 */
+	private function storeDetectedUps(string $ups): void {
+		if ($ups !== trim($this->getConfiguration('upsDetected', ''))) {
+			$this->setConfiguration('upsDetected', $ups);
+			$this->save(true);
+		}
+	}
+
+	/**
+	 * Onduleurs détectés par le démon (mode NUT, auto-détection) : enregistrés pour être affichés, et redonnés au démon à
+	 * son démarrage (buildDevicePayload). Un équipement supprimé, en mode SSH ou au nom saisi est ignoré.
+	 *
+	 * @param array<int|string, mixed> $names nom de l'onduleur par ID d'équipement
+	 */
+	public static function storeDaemonUps(array $names): void {
+		foreach ($names as $eqLogicId => $ups) {
+			$eqLogic = eqLogic::byId($eqLogicId);
+			if (!$eqLogic instanceof Nut_free || !is_string($ups) || trim($ups) === ''
+				|| $eqLogic->getConfiguration('connexionMode', 'nut') !== 'nut' || $eqLogic->getConfiguration('upsAutoSelect', 'auto') === 'manual') {
+				continue;
+			}
+			$eqLogic->storeDetectedUps(trim($ups));
+			log::add('Nut_free', 'debug', '[CALLBACK][' . $eqLogic->getName() . '] UPS detected: ' . trim($ups));
 		}
 	}
 
@@ -1051,6 +1091,10 @@ class Nut_free extends eqLogic {
 		// Mode de connexion, pour l'icône de la commande Connexion (#cnx#) : SSH ou NUT
 		$replace['#cnx_mode#'] = $this->getConfiguration('connexionMode', 'nut') === 'ssh' ? 'SSH' : 'NUT';
 
+		// Onduleur utilisé, dans l'infobulle de cette icône (chaîne JS et attribut HTML du template : échappé)
+		$ups = $this->usedUpsName();
+		$replace['#cnx_ups#'] = $ups === '' ? '' : ' (' . htmlspecialchars($ups, ENT_QUOTES) . ')';
+
 		$replace['#cmds_html#'] = $cmdsHtml;
 		return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $version, 'Nut_free', 'Nut_free')));
 	}
@@ -1200,10 +1244,7 @@ class Nut_free extends eqLogic {
     public function detectUpsSSH(string $sshHostId): string {
         $known = trim($this->getConfiguration('upsDetected', ''));
         $ups = self::upsFromList(self::sshOutput($this->runSSH($sshHostId, 'upsc-list', 'upsc -l')), $this->getName(), $known);
-        if ($ups !== $known) {
-            $this->setConfiguration('upsDetected', $ups);
-            $this->save(true);
-        }
+        $this->storeDetectedUps($ups);
         return $ups;
     }
 

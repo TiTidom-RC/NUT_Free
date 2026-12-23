@@ -250,6 +250,15 @@ $sshManagerMissing = Nut_free::sshManagerMissing();
                                         </select>
                                     </div>
                                 </div>
+                                <!-- Onduleur détecté : hors des eqLogicAttr, jamais renvoyé par « Sauvegarder » (rempli par printEqLogic) -->
+                                <div class="form-group nut-ups-auto">
+                                    <label class="col-sm-4 control-label">{{Onduleur utilisé}}
+                                        <sup><i class="fas fa-question-circle tooltips" title="{{Nom de l'onduleur détecté sur le serveur NUT}}"></i></sup>
+                                    </label>
+                                    <div class="col-sm-6">
+                                        <span id="nutUsedUps" class="label label-info">-</span>
+                                    </div>
+                                </div>
                                 <div class="nut-ups-manual" style="display:none;">
                                     <div class="form-group">
                                         <label class="col-sm-4 control-label">{{Nom de l'UPS}}

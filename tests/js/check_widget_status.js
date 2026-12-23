@@ -40,6 +40,28 @@ for (const version of ['dashboard', 'mobile']) {
     }
   }
 }
+
+// Infobulle de l'icône de connexion : nom de l'onduleur utilisé (jeton préparé par toHtml, vide s'il n'est pas connu)
+const names = { ' (ups1)': 'ups1', '': '', [" (l&#039;ups &quot;x&quot;)"]: 'nom échappé' }
+for (const version of ['dashboard', 'mobile']) {
+  const template = fs.readFileSync(path.join(__dirname, '..', '..', 'core', 'template', version, 'Nut_free.html'), 'utf8')
+  const start = template.indexOf("const okIcon = '#cnx_mode#'")
+  const end = template.indexOf('} catch (e)', start)
+  assert.ok(start > -1 && end > start, version + ' : bloc de la connexion introuvable')
+  for (const state of ['OK', 'KO']) {
+    for (const token of Object.keys(names)) {
+      const code = template.slice(start, end).replace(/#cnx_mode#/g, 'SSH').replace(/#cnx#/g, state).replace(/#cnx_ups#/g, token)
+      const iconCnx = {}
+      try {
+        new Function('iconCnx', code)(iconCnx)
+        assert.ok(iconCnx.innerHTML.includes('title="Connexion SSH ' + state + token + '"'), iconCnx.innerHTML)
+      } catch (error) {
+        failures++
+        console.error(version + ' / ' + state + ' / ' + JSON.stringify(token) + ' : ' + error.message)
+      }
+    }
+  }
+}
 if (failures > 0) {
   process.exit(1)
 }

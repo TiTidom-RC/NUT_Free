@@ -116,6 +116,36 @@ class RenamedUpsTest(unittest.TestCase):
             self.assertEqual('a', _resolveUpsName(ups))
         self.assertIn('2 UPS on the NUT server (a, b): using a', logs.output[0])
 
+    def restartedDaemon(self, knownUps: str, *serverNames: str) -> NutDevice:
+        """ Équipement reçu de Jeedom au démarrage du démon, avec l'onduleur connu """
+        self.client.GetUPSList.return_value = {name.encode(): b'' for name in serverNames}
+        return NutDevice.from_dict({'eqLogicId': '566', 'eqName': 'onduleur', 'host': '127.0.0.1', 'autoDetect': 1, 'knownUps': knownUps})
+
+    def sentNames(self) -> list[str]:
+        return [c.args[1] for c in Comm.sendToJeedom.add_changes.call_args_list if c.args[0] == 'upsDetected::566']
+
+    def testKnownUpsIsKeptAfterARestart(self):
+        self.assertEqual('b', _resolveUpsName(self.restartedDaemon('b', 'a', 'b')))
+        self.assertEqual([], self.sentNames(), 'nom inchangé : rien à enregistrer')
+
+    def testRenamedUpsAfterARestartLeavesTheChoiceToTheUser(self):
+        ups = self.restartedDaemon('ancien', 'a', 'b')
+        with self.assertLogs(level='WARNING'), self.assertRaises(PyNUTError):
+            _resolveUpsName(ups)
+
+    def testDetectedNameIsSentToJeedomWhenItChanges(self):
+        ups = self.restartedDaemon('', 'ups1')
+        _resolveUpsName(ups)
+        with self.assertLogs(level='ERROR'):
+            _reportConnection(ups, 'timeout')
+        _resolveUpsName(ups)
+        self.assertEqual(['ups1'], self.sentNames(), 'même nom redétecté : envoyé une seule fois')
+        self.client.GetUPSList.return_value = {b'nouveau': b''}
+        ups.resolvedUpsName = None
+        with self.assertLogs(level='WARNING'):
+            _resolveUpsName(ups)
+        self.assertEqual(['ups1', 'nouveau'], self.sentNames())
+
     def testActionNeverChangesUps(self):
         ups = self.lostUps('autre')
         nutfreed.runInstCmd(ups, 'shutdown.return')

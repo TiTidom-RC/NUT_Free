@@ -89,7 +89,8 @@ class NutDevice:
     nutUsername: str | None = None  # username upsd (None = pas d'authentification)
     nutPassword: str | None = None  # mot de passe upsd (None = pas d'authentification)
     resolvedUpsName: str | None = None  # nom résolu et mis en cache après la première détection
-    detectedUpsName: str | None = None  # dernier nom auto-détecté, gardé après un échec de lecture (voir _selectUps)
+    detectedUpsName: str | None = None  # dernier nom auto-détecté (reçu de Jeedom au démarrage), gardé après un échec
+                                        # de lecture (voir _selectUps)
     upsChoiceNeeded: bool = False       # plusieurs onduleurs possibles : avertissement déjà écrit
     connectionOk: bool | None = None    # dernière lecture de l'onduleur réussie ou non (None : pas encore lu)
 
@@ -107,6 +108,7 @@ class NutDevice:
             nutUsername=username,
             nutPassword=password,
             resolvedUpsName=None,
+            detectedUpsName=str(d.get('knownUps', '')).strip() or None,
         )
 
 
@@ -153,6 +155,7 @@ def _resolveUpsName(device: NutDevice) -> str:
     Si déjà résolu (cache), retourne directement sans connexion.
     Sinon appelle GetUPSList() via PyNUTClient et met en cache le résultat (oublié après un échec de lecture, voir
     _reportConnection).
+    Un nom détecté qui change est envoyé à Jeedom, qui l'affiche et le redonne au démon à son démarrage.
     Lève une exception si le nom ne peut pas être obtenu (serveur injoignable, aucun onduleur retenu, voir _selectUps).
     """
     if device.resolvedUpsName:
@@ -168,6 +171,8 @@ def _resolveUpsName(device: NutDevice) -> str:
     if not upsList:
         raise PyNUTError('no UPS declared on the NUT server')
     upsName = _selectUps(device, [_nutToStr(name) for name in upsList])
+    if upsName != device.detectedUpsName:
+        Comm.sendToJeedom.add_changes(f'upsDetected::{device.eqLogicId}', upsName)
     device.resolvedUpsName = device.detectedUpsName = upsName
     device.upsChoiceNeeded = False
     logging.debug('[DAEMON][%s] UPS auto-detected and cached: %s', device.name, upsName)

@@ -113,6 +113,8 @@ function updateConnexionModeDisplay(value) {
 function updateUpsManualDisplay(value) {
   const manualEl = document.querySelector('.nut-ups-manual')
   if (manualEl) manualEl.style.display = (value === 'manual') ? '' : 'none'
+  const autoEl = document.querySelector('.nut-ups-auto')
+  if (autoEl) autoEl.style.display = (value === 'manual') ? 'none' : ''
 }
 
 /**
@@ -122,6 +124,10 @@ function updateUpsManualDisplay(value) {
  */
 function printEqLogic(_eqLogic) {
   if (!_eqLogic) return
+
+  // Onduleur détecté (enregistré par le relevé SSH ou le démon), « - » s'il n'est pas connu
+  const usedUps = document.querySelector('#nutUsedUps')
+  if (usedUps) usedUps.textContent = _eqLogic.configuration?.upsDetected || '-'
 
   // Mode protocole — lire depuis le DOM (déjà rempli par Jeedom), forcer le défaut si vide
   const selConnexionMode = document.querySelector('#selConnexionMode')

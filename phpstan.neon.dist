@@ -14,17 +14,14 @@ parameters:
             identifier: return.empty
             message: '#^Method Nut_freeCmd::execute\(\) should return bool but empty return statement found\.$#'
         # Commentaires de type du Core inexacts : cron::byClassAndFunction() accepte un tableau d'options (il le passe
-        # à json_encode) et renvoie un objet ou rien (d'où le test is_object), getId() et getLogicalId() renvoient une
-        # chaîne (ID vide avant la première sauvegarde), setLogicalId() en reçoit une, system::fuserk() reçoit un port
+        # à json_encode) et renvoie un objet ou rien (d'où le test is_object), getLogicalId() renvoie une chaîne,
+        # setLogicalId() en reçoit une, system::fuserk() reçoit un port
         -
             identifier: argument.type
             message: '#^Parameter \#3 \$_option of static method cron::byClassAndFunction\(\) expects string, array<string, int> given\.$#'
         -
             identifier: function.alreadyNarrowedType
             message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
-        -
-            identifier: equal.alwaysFalse
-            message: '#^Loose comparison using == between int and '''' will always evaluate to false\.$#'
         -
             identifier: identical.alwaysFalse
             message: '#^Strict comparison using === between int\|null and ''refresh'' will always evaluate to false\.$#'
