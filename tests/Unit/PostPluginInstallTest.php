@@ -14,6 +14,20 @@ final class PostPluginInstallTest extends NutFreeTestCase {
         require_once \JeedomCoreFake::$root . '/plugins/Nut_free/plugin_info/install.php';
     }
 
+    public function testNewInstallationGetsTheDefaultPort(): void {
+        \Nut_free_initDefaultConfig();
+
+        $this->assertSame('61113', \config::byKey('socketPort', 'Nut_free'));
+    }
+
+    public function testExistingPortIsKept(): void {
+        \config::save('socketPort', '55113', 'Nut_free');
+
+        \Nut_free_initDefaultConfig();
+
+        $this->assertSame('55113', \config::byKey('socketPort', 'Nut_free'));
+    }
+
     public function testFilesOfOldVersionsAreRemoved(): void {
         $pluginDir = \JeedomCoreFake::$root . '/plugins/Nut_free';
         file_put_contents($pluginDir . '/core/php/Nut_freecli.php', 'ancien fichier');

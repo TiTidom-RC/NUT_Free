@@ -69,11 +69,11 @@ class message {
     }
 
     /**
-     * message::removeAll : messages d'un plugin retirés, tous ou ceux d'un identifiant logique.
+     * message::removeAll : messages d'un plugin retirés, tous ou ceux d'un identifiant logique (qui le contiennent si $_search).
      */
     public static function removeAll($_plugin = '', $_logicalId = '', $_search = false) {
         NutFreeCoreFake::$messages = array_values(array_filter(NutFreeCoreFake::$messages, fn (array $message) => !(
-            ($_plugin === '' || $message['plugin'] === $_plugin) && ($_logicalId === '' || $message['logicalId'] === $_logicalId)
+            ($_plugin === '' || $message['plugin'] === $_plugin) && ($_logicalId === '' || $message['logicalId'] === $_logicalId || ($_search && strpos($message['logicalId'], $_logicalId) !== false))
         )));
         return true;
     }

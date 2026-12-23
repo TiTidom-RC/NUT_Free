@@ -25,7 +25,7 @@ class Nut_free extends eqLogic {
 	// Chemins venv Python et daemon
 	const VENV_PYTHON    = __DIR__ . '/../../resources/venv/bin/python3';
 	const DAEMON_SCRIPT  = __DIR__ . '/../../resources/nutfreed/nutfreed.py';
-	const DAEMON_PORT    = 55113;
+	const DAEMON_PORT    = 61113;
 	/** Limite d'attente du démarrage du démon, en secondes */
 	private const DAEMON_START_TIMEOUT = 20;
 	const PYENV_PATH     = '/opt/pyenv/bin/pyenv';
@@ -1587,6 +1587,8 @@ class Nut_free extends eqLogic {
             log::add('Nut_free', 'error', '[DAEMON][START][PythonDep] Exception :: ' . $e->getMessage());
         }
 
+        $message = __('Impossible de lancer le démon, vérifiez le log', __FILE__);
+        $messageId = 'unableStartDeamon';
         try {
             $command = static::daemonCommand();
             log::add('Nut_free', 'info', '[DAEMON] Starting: ' . self::maskSecrets($command));
@@ -1598,17 +1600,22 @@ class Nut_free extends eqLogic {
                     $deadline = min($deadline, microtime(true) + 5);
                 }
                 if (microtime(true) >= $deadline) {
-                    throw new \RuntimeException('not started, see the Nut_free_daemon log');
+                    $conflict = self::portConflict();
+                    if ($conflict !== null) {
+                        $message = $conflict['message'];
+                        $messageId = 'unableStartDeamon::port';
+                    }
+                    throw new \RuntimeException($conflict['log'] ?? 'not started, see the Nut_free_daemon log');
                 }
                 usleep(200000);
             }
         } catch (\RuntimeException $e) {
             // Avertissement : une erreur dans le log créerait un second message
             log::add('Nut_free', 'warning', '[DAEMON] Start failed: ' . $e->getMessage());
-            message::add('Nut_free', __('Impossible de lancer le démon, vérifiez le log', __FILE__), '', 'unableStartDeamon');
+            message::add('Nut_free', $message, '', $messageId);
             return false;
         }
-        message::removeAll('Nut_free', 'unableStartDeamon');
+        message::removeAll('Nut_free', 'unableStartDeamon', true);
         log::add('Nut_free', 'info', '[DAEMON] Started');
 
         // Envoyer au démon tous les équipements NUT actifs
@@ -1621,6 +1628,49 @@ class Nut_free extends eqLogic {
         }
         self::sendToDaemon(['action' => 'set_devices', 'devices' => $devices]);
         return true;
+    }
+
+    /**
+     * Port du démon déjà pris par un autre plugin ou un autre programme : son nom, jamais sa ligne de commande, qui peut
+     * contenir un secret.
+     *
+     * @return array{log: string, message: string}|null texte du log et message Jeedom, null si le port n'est pas en cause
+     */
+    private static function portConflict(): ?array {
+        $port = (int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT);
+        // Même ouverture que celle du démon
+        $socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+        if ($socket === false) {
+            return null;
+        }
+        socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
+        $inUse = !@socket_bind($socket, '127.0.0.1', $port) && socket_last_error($socket) === SOCKET_EADDRINUSE;
+        socket_close($socket);
+        if (!$inUse) {
+            return null;
+        }
+        // Seuls les numéros des processus sont écrits sur la sortie, le premier suffit
+        $pid = (int) exec(system::getCmdSudo() . 'fuser ' . $port . '/tcp 2>/dev/null');
+        if (preg_match('~/plugins/([\w-]+)/~', (string) @file_get_contents('/proc/' . $pid . '/cmdline'), $match) === 1) {
+            if ($match[1] === 'Nut_free') {
+                return null; // démon lancé au même moment, encore en cours de démarrage
+            }
+            return [
+                'log' => 'port ' . $port . ' already used by the plugin "' . $match[1] . '"',
+                'message' => sprintf(__("Le port %s est déjà utilisé par le plugin « %s » : changez le port de l'un des deux plugins", __FILE__), $port, $match[1]),
+            ];
+        }
+        $program = trim((string) @file_get_contents('/proc/' . $pid . '/comm'));
+        if ($program !== '') {
+            return [
+                'log' => 'port ' . $port . ' already used by the program "' . $program . '"',
+                'message' => sprintf(__("Le port %s est déjà utilisé par le programme « %s » : changez le port de l'un des deux", __FILE__), $port, $program),
+            ];
+        }
+        return [
+            'log' => 'port ' . $port . ' already used by another program',
+            'message' => sprintf(__("Le port %s est déjà utilisé par un autre programme : changez le port de l'un des deux", __FILE__), $port),
+        ];
     }
 
     /**

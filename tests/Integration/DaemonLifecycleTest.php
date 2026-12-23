@@ -110,6 +110,32 @@ final class DaemonLifecycleTest extends NutFreeTestCase {
         $this->assertStartFails();
         $this->assertStringContainsString('Address already in use', $this->daemonLog());
         self::waitForPort($this->port);
+        $name = trim((string) file_get_contents('/proc/' . proc_get_status(end($this->programs))['pid'] . '/comm'));
+        $this->assertPortConflict('le programme « ' . $name . ' » : changez le port de l\'un des deux', 'the program "' . $name . '"');
+    }
+
+    public function testPortUsedByAnotherPluginNamesItWithoutItsCommandLine(): void {
+        $script = \JeedomCoreFake::$root . '/plugins/autreplugin/demon.php';
+        @mkdir(dirname($script));
+        copy(dirname(__DIR__) . '/Support/fakeJeedom.php', $script);
+        $this->launch([PHP_BINARY, '-d', 'user_agent=motdepasse', '-S', '127.0.0.1:' . $this->port, $script]);
+        self::waitForPort($this->port);
+
+        $this->assertStartFails();
+        $this->assertStringNotContainsString('motdepasse', implode("\n", $this->logMessages('Nut_free')) . \NutFreeCoreFake::$messages[0]['message']);
+        $this->assertPortConflict('le plugin « autreplugin » : changez le port de l\'un des deux plugins', 'the plugin "autreplugin"');
+    }
+
+    public function testPortUsedByAnOutgoingConnectionIsReported(): void {
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $client = stream_socket_client('tcp://' . stream_socket_get_name($server, false));
+        $this->port = (int) substr(strrchr((string) stream_socket_get_name($client, false), ':'), 1);
+        \config::save('socketPort', $this->port, 'Nut_free');
+
+        $this->assertStartFails();
+        $this->assertPortConflict('le programme « ', 'the program "');
+        fclose($client);
+        fclose($server);
     }
 
     public function testKeyRefusedByJeedomIsReported(): void {
@@ -117,6 +143,7 @@ final class DaemonLifecycleTest extends NutFreeTestCase {
 
         $this->assertStartFails();
         $this->assertStringContainsString('403', $this->daemonLog());
+        $this->assertSame('Impossible de lancer le démon, vérifiez le log', \NutFreeCoreFake::$messages[0]['message']);
         $this->assertStringNotContainsString('AutreCle00000000', $this->daemonLog());
     }
 
@@ -149,9 +176,21 @@ final class DaemonLifecycleTest extends NutFreeTestCase {
         $this->assertFalse(DaemonProbe::deamon_start());
         $this->assertLessThan(10.0, microtime(true) - $started);
         $this->assertCount(1, $this->logMessagesContaining('[DAEMON] Start failed', 'Nut_free', 'warning'));
-        $this->assertSame(['unableStartDeamon'], array_column(\NutFreeCoreFake::$messages, 'logicalId'));
+        $this->assertCount(1, \NutFreeCoreFake::$messages);
         $this->assertSame([], self::daemons());
         $this->assertFileDoesNotExist(DaemonProbe::pidFile());
+    }
+
+    /**
+     * Le message Jeedom et le log nomment ce qui utilise le port ; le message est retiré au démarrage réussi suivant.
+     */
+    private function assertPortConflict(string $message, string $log): void {
+        $this->assertStringStartsWith('Le port ' . $this->port . ' est déjà utilisé par ' . $message, \NutFreeCoreFake::$messages[0]['message']);
+        $this->assertCount(1, $this->logMessagesContaining('Start failed: port ' . $this->port . ' already used by ' . $log, 'Nut_free', 'warning'));
+
+        \config::save('socketPort', self::freePort(), 'Nut_free');
+        $this->assertTrue(DaemonProbe::deamon_start(), $this->daemonLog());
+        $this->assertSame([], \NutFreeCoreFake::$messages);
     }
 
     /**

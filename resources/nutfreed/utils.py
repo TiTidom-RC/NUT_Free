@@ -49,7 +49,7 @@ class Config:
         # --- Configuration (valorisée par les args CLI) ---
         self.pluginVersion: str = '0.0.0'
         self.logLevel: str = 'error'
-        self.socketPort: int = 55113
+        self.socketPort: int = 61113
         self.socketHost: str = '127.0.0.1'
         self.pidFile: str = ''
         self.apiKey: str = ''

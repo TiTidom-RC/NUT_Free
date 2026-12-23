@@ -26,7 +26,7 @@ function Nut_free_initDefaultConfig(): void {
     $defaults = [
         'pythonVersion'       => '?.?.?',
         'pyenvVersion'        => '?.?.?',
-        'socketPort'          => '55113',
+        'socketPort'          => (string) Nut_free::DAEMON_PORT,
         'cyclePolling'        => '60',
         'cycleWatcher'        => '5',
         'cycleFactor'         => '1.0',
