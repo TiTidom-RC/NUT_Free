@@ -71,6 +71,17 @@ function Nut_free_post_plugin_install(): void {
             $pluginDir . '/plugin_info/packages.json',    // remplacé par info.json
             $pluginDir . '/resources/install.sh',         // remplacé par install_apt.sh
             $pluginDir . '/core/php/Nut_freecli.php',     // remplacé par le bouton de la configuration du plugin
+            // Fichiers de développement livrés par d'anciennes versions (exclus de l'archive)
+            $pluginDir . '/.github',
+            $pluginDir . '/.vscode',
+            $pluginDir . '/tests',
+            $pluginDir . '/.gitattributes',
+            $pluginDir . '/.gitignore',
+            $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/phpstan.neon.dist',
+            $pluginDir . '/.flake8',
+            $pluginDir . '/ruff.toml',
+            $pluginDir . '/resources/nutfreed/tests',
         ];
         $cleanupRemoved = 0;
         $cleanupErrors = 0;
