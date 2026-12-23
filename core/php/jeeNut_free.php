@@ -42,6 +42,12 @@ try {
         exit;
     }
 
+    // ----- Vérification faite par le démon à son démarrage : Jeedom répond et accepte la clé -----
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        echo json_encode(['status' => 'ok']);
+        exit;
+    }
+
     // ----- Lecture du corps POST (une seule fois) -----
     $body = file_get_contents('php://input');
     if (empty($body)) {

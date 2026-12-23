@@ -16,9 +16,13 @@
 - Le Core n'appelle pas `Nut_free_update()` si le plugin est désactivé. Ce qui ne dépend pas de la classe du plugin (ménage des fichiers, conversions simples) va dans `Nut_free_post_plugin_install()`, appelée à chaque installation ou mise à jour, même plugin désactivé ; elle n'utilise jamais cette classe, que le Core ne charge pas dans ce cas.
 - À la réactivation, le Core sauvegarde les équipements avant d'appeler `Nut_free_install()`, et ignore une sauvegarde refusée : l'équipement reste désactivé. Un refus de `preSave()` passe donc par `refuseSave()`, qui l'écrit aussi dans le log.
 
+## Démon
+
+- Démarrage, arrêt et fichier PID suivent le modèle commun à tous les plugins : dépôt Documentation, `_docs/daemon-reference.md`.
+
 ## Tests
 
-- PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`), complété par `tests/Support/NutFreeCore.php`. Les tests d'intégration (mode SSH) visent la cible WSL `ssh-test` et sont sautés si elle ne répond pas.
+- PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`), complété par `tests/Support/NutFreeCore.php`. Les tests d'intégration du mode SSH visent la cible WSL `ssh-test` et sont sautés si elle ne répond pas ; ceux du démon (`DaemonLifecycleTest`) lancent le vrai démon avec un faux Jeedom, par le venv `~/venvs/nut_free` (ou `NUTFREE_PYTHON`).
 - Widget : `wsl -d Debian -- node tests/js/check_widget_status.js` (icône de statut de l'onduleur, vrai code des templates dashboard et mobile).
 - Masquage des secrets : cas communs au PHP et au démon dans `resources/nutfreed/tests/mask_secrets_cases.json` (un nouveau cas s'ajoute là, pour les deux).
 - Démon Python, dans WSL, depuis `resources/nutfreed` : `wsl -d Debian -- '$HOME/venvs/nut_free/bin/python' -m unittest discover -s tests -t .` (guillemets simples : `$HOME` est remplacé par bash, pas par PowerShell). Ajouter ou adapter les tests de `resources/nutfreed/tests/` avec chaque correctif du démon.

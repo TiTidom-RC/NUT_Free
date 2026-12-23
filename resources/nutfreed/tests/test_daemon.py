@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty
 from unittest import mock
 
@@ -72,14 +73,41 @@ class SocketTest(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 1.5)
 
 
-class SecondDaemonTest(unittest.TestCase):
-    """ Deux démons lancés en même temps (vrais processus) : le second trouve le port pris et s'arrête, sans supprimer le
-    fichier PID du premier, sinon Jeedom le croirait arrêté et ne pourrait plus en lancer un """
+class FakeJeedom(BaseHTTPRequestHandler):
+    """ Faux Jeedom : la clé API des tests est acceptée, une autre refusée """
 
-    def start(self) -> subprocess.Popen:
+    def answer(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        self.send_response(200 if self.path.endswith(f'?apikey={API_KEY}') else 403)
+        self.end_headers()
+
+    do_GET = do_POST = answer
+
+    def log_message(self, format, *args):
+        pass
+
+
+class DaemonStartTest(unittest.TestCase):
+    """ Vrais démons, avec un faux Jeedom : le fichier PID n'est écrit qu'une fois le démarrage réussi """
+
+    def setUp(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            self.port = probe.getsockname()[1]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.pidFile = os.path.join(folder.name, 'deamon.pid')
+        jeedom = ThreadingHTTPServer(('127.0.0.1', 0), FakeJeedom)
+        self.addCleanup(jeedom.server_close)
+        self.addCleanup(jeedom.shutdown)
+        threading.Thread(target=jeedom.serve_forever, daemon=True).start()
+        self.callback = f'http://127.0.0.1:{jeedom.server_port}/'
+
+    def start(self, apiKey: str = API_KEY) -> subprocess.Popen:
         script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'nutfreed.py')
-        daemon = subprocess.Popen([sys.executable, script, '--socketport', str(self.port), '--callback', 'http://127.0.0.1:1',
-                                   '--apikey', API_KEY, '--loglevel', 'error', '--pid', self.pidFile],
+        daemon = subprocess.Popen([sys.executable, script, '--socketport', str(self.port), '--callback', self.callback,
+                                   '--apikey', apiKey, '--loglevel', 'error', '--pid', self.pidFile],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(daemon.wait)
         self.addCleanup(daemon.kill)
@@ -89,14 +117,18 @@ class SecondDaemonTest(unittest.TestCase):
         with open(self.pidFile, encoding='ascii') as file:
             return file.read().strip()
 
-    def testSecondDaemonLeavesTheFirstOneRunning(self):
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            self.port = probe.getsockname()[1]
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.pidFile = os.path.join(folder.name, 'deamon.pid')
+    def testKeyRefusedByJeedomStopsTheDaemon(self):
+        self.assertEqual(1, self.start(apiKey='AutreCle00000000').wait(timeout=10))
+        self.assertEqual([], os.listdir(self.folder))
 
+    def testUnreachableJeedomStopsTheDaemon(self):
+        self.callback = 'http://127.0.0.1:1/'
+        self.assertEqual(1, self.start().wait(timeout=10))
+        self.assertEqual([], os.listdir(self.folder))
+
+    def testSecondDaemonLeavesTheFirstOneRunning(self):
+        """ Le second trouve le port pris et s'arrête, sans supprimer le fichier PID du premier, sinon Jeedom le croirait
+        arrêté et ne pourrait plus en lancer un """
         first = self.start()
         deadline = time.monotonic() + 10
         while not (os.path.exists(self.pidFile) and self.writtenPid()) and time.monotonic() < deadline:
@@ -109,7 +141,7 @@ class SecondDaemonTest(unittest.TestCase):
 
         first.terminate()
         self.assertEqual(0, first.wait(timeout=10))
-        self.assertFalse(os.path.exists(self.pidFile), 'le premier démon supprime son propre fichier')
+        self.assertEqual([], os.listdir(self.folder), 'le premier démon supprime son propre fichier')
 
 
 class ShutdownTest(unittest.TestCase):

@@ -23,7 +23,7 @@ Communication :
   daemon → PHP : HTTP POST vers callback URL (jeeNut_free.php)
 
 Actions reçues via socket :
-  update_devices  : remplace toute la liste des équipements à surveiller
+  set_devices     : remplace toute la liste des équipements à surveiller
   add_device      : ajoute/met à jour un équipement
   remove_device   : supprime un équipement de la liste de polling
   query_now       : force une interrogation immédiate d'un équipement
@@ -523,17 +523,20 @@ class Loops:
                     action = message.get('action', '')
                     logging.info('[DAEMON][SOCKET] Action received: %s', action)
 
-                    if action == 'update_devices':
+                    if action == 'set_devices':
+                        devices: dict[str, NutDevice] = {}
+                        for data in message.get('devices', []):
+                            try:
+                                device = NutDevice.from_dict(data)
+                                devices[device.eqLogicId] = device
+                            except Exception as e:
+                                logging.error('[DAEMON][%s] Device ignored :: %s', data.get('eqName'), e)
                         Loops._stopAllWatchers()
                         with myConfig.devicesLock:
-                            myConfig.devices = {}
-                            for d in message.get('devices', []):
-                                dev = NutDevice.from_dict(d)
-                                myConfig.devices[dev.eqLogicId] = dev
-                            devices_snapshot = dict(myConfig.devices)
-                        for dev in devices_snapshot.values():
-                            Loops._startWatcher(dev)
-                        logging.info('[DAEMON] List updated: %d device(s)', len(devices_snapshot))
+                            myConfig.devices = devices
+                        for device in list(devices.values()):
+                            Loops._startWatcher(device)
+                        logging.info('[DAEMON] List updated: %d device(s)', len(devices))
 
                     elif action == 'add_device':
                         device_data = message.get('device')
@@ -885,6 +888,9 @@ def main() -> None:
         # Port d'écoute ouvert avant le fichier PID : un port déjà pris arrête le démon sans qu'il soit annoncé démarré
         my_jeedom_socket = jeedom_socket(address=myConfig.socketHost, port=myConfig.socketPort)
         my_jeedom_socket.open()
+        # Sans réponse de Jeedom, aucune valeur ne lui parviendrait
+        if not Comm.sendToJeedom.test():
+            shutdown(1)
         if myConfig.pidFile:
             jeedom_utils.write_pid(myConfig.pidFile)
             logging.info('[DAEMON] PID written to %s', myConfig.pidFile)

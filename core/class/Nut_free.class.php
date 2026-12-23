@@ -26,6 +26,8 @@ class Nut_free extends eqLogic {
 	const VENV_PYTHON    = __DIR__ . '/../../resources/venv/bin/python3';
 	const DAEMON_SCRIPT  = __DIR__ . '/../../resources/nutfreed/nutfreed.py';
 	const DAEMON_PORT    = 55113;
+	/** Limite d'attente du démarrage du démon, en secondes */
+	private const DAEMON_START_TIMEOUT = 20;
 	const PYENV_PATH     = '/opt/pyenv/bin/pyenv';
 
 	/** Canaux publiés de SSH Manager, par source de mise à jour : canaux du Market, branches GitHub */
@@ -1551,21 +1553,25 @@ class Nut_free extends eqLogic {
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] SSH collection end ---');
     }
 
+    private static function daemonPidFile(): string {
+        return jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
+    }
+
     /**
+     * Numéro du démon démarré (son fichier PID est écrit une fois le démarrage réussi), 0 s'il ne tourne pas.
+     */
+    private static function daemonPid(): int {
+        $pid = (int) @file_get_contents(self::daemonPidFile());
+        return $pid > 0 && @posix_getsid($pid) !== false ? $pid : 0;
+    }
+
+    /**
+     * Lit l'état du démon, sans rien modifier.
+     *
      * @return array<string, string> log, état (ok, nok) et possibilité de lancer le démon
      */
     public static function deamon_info(): array {
-        $return = ['log' => 'Nut_free_daemon', 'state' => 'nok', 'launchable' => 'ok'];
-        $pidFile = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
-        if (file_exists($pidFile)) {
-            $pid = (int) trim((string) file_get_contents($pidFile));
-            if ($pid > 0 && @posix_getsid($pid)) {
-                $return['state'] = 'ok';
-            } else {
-                @unlink($pidFile);
-            }
-        }
-        return $return;
+        return ['log' => 'Nut_free_daemon', 'state' => self::daemonPid() > 0 ? 'ok' : 'nok', 'launchable' => 'ok'];
     }
 
     public static function deamon_start(): bool {
@@ -1581,90 +1587,83 @@ class Nut_free extends eqLogic {
             log::add('Nut_free', 'error', '[DAEMON][START][PythonDep] Exception :: ' . $e->getMessage());
         }
 
-        $python3       = self::VENV_PYTHON;
-        $script        = realpath(self::DAEMON_SCRIPT);
-        $pidFile       = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
-        $logLevel      = log::convertLogLevel(log::getLogLevel('Nut_free')) ?: 'error';
-        $apiKey        = jeedom::getApiKey('Nut_free');
-        $socketPort    = config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT);
-        $callbackUrl   = network::getNetworkAccess('internal', 'http:127.0.0.1:port:comp') . '/plugins/Nut_free/core/php/jeeNut_free.php';
-        $cyclePolling  = self::cycleSetting('cyclePolling', 60.0, 10.0);
-        $cycleWatcher  = self::cycleSetting('cycleWatcher', 5.0, 1.0);
-        $cycleFactor   = config::byKey('cycleFactor', 'Nut_free', '1.0');
-
-        if (!file_exists($python3)) {
-            log::add('Nut_free', 'error', '[DAEMON] Python venv not found: ' . self::VENV_PYTHON);
-            return false;
-        }
-        if (empty($script) || !file_exists($script)) {
-            log::add('Nut_free', 'error', '[DAEMON] Daemon script not found: ' . self::DAEMON_SCRIPT);
-            return false;
-        }
-
-        @mkdir(dirname($pidFile), 0755, true);
-
-        $cmd = $python3 . ' ' . escapeshellarg($script)
-            . ' --socketport '    . (int) $socketPort
-            . ' --callback '      . escapeshellarg($callbackUrl)
-            . ' --apikey '        . escapeshellarg($apiKey)
-            . ' --loglevel '      . escapeshellarg($logLevel)
-            . ' --pluginversion ' . escapeshellarg(config::byKey('pluginVersion', 'Nut_free', '0.0.0'))
-            . ' --cyclepolling '  . (float) $cyclePolling
-            . ' --cyclewatcher '  . (float) $cycleWatcher
-            . ' --cyclefactor '   . (float) $cycleFactor
-            . ' --pid '           . escapeshellarg($pidFile)
-            . ' >> ' . log::getPathToLog('Nut_free_daemon') . ' 2>&1 &';
-
-        log::add('Nut_free', 'info', '[DAEMON] Starting: ' . self::maskSecrets($cmd));
-        exec($cmd);
-
-        // Attente démarrage (max 20s)
-        $maxWait = 20;
-        $ok = false;
-        for ($i = 0; $i < $maxWait; $i++) {
-            sleep(1);
-            if (self::deamon_info()['state'] === 'ok') {
-                $ok = true;
-                break;
-            }
-        }
-
-        if ($ok) {
-            log::add('Nut_free', 'info', '[DAEMON] Started');
-            // Enregistrer tous les équipements NUT actifs
-            /** @var Nut_free $eqLogic */
-            foreach (eqLogic::byType('Nut_free') as $eqLogic) {
-                if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'nut') {
-                    self::sendToDaemon([
-                        'action' => 'add_device',
-                        'device' => self::buildDevicePayload($eqLogic),
-                    ]);
+        try {
+            $command = static::daemonCommand();
+            log::add('Nut_free', 'info', '[DAEMON] Starting: ' . self::maskSecrets($command));
+            $launched = (int) exec($command . ' & echo $!');
+            $deadline = microtime(true) + self::DAEMON_START_TIMEOUT;
+            while (self::daemonPid() === 0) {
+                // Démon déjà terminé : échec, ou port pris par un autre lancé au même moment, qui finit de démarrer
+                if (@posix_getsid($launched) === false) {
+                    $deadline = min($deadline, microtime(true) + 5);
                 }
+                if (microtime(true) >= $deadline) {
+                    throw new \RuntimeException('not started, see the Nut_free_daemon log');
+                }
+                usleep(200000);
             }
-        } else {
-            log::add('Nut_free', 'error', '[DAEMON] Start timed out');
+        } catch (\RuntimeException $e) {
+            // Avertissement : une erreur dans le log créerait un second message
+            log::add('Nut_free', 'warning', '[DAEMON] Start failed: ' . $e->getMessage());
+            message::add('Nut_free', __('Impossible de lancer le démon, vérifiez le log', __FILE__), '', 'unableStartDeamon');
+            return false;
         }
+        message::removeAll('Nut_free', 'unableStartDeamon');
+        log::add('Nut_free', 'info', '[DAEMON] Started');
 
-        return $ok;
+        // Envoyer au démon tous les équipements NUT actifs
+        $devices = [];
+        /** @var Nut_free $eqLogic */
+        foreach (eqLogic::byType('Nut_free') as $eqLogic) {
+            if ($eqLogic->getIsEnable() && $eqLogic->getConfiguration('connexionMode', 'nut') === 'nut') {
+                $devices[] = self::buildDevicePayload($eqLogic);
+            }
+        }
+        self::sendToDaemon(['action' => 'set_devices', 'devices' => $devices]);
+        return true;
+    }
+
+    /**
+     * Commande de lancement du démon, sa sortie écrite dans son log.
+     *
+     * @throws \RuntimeException venv ou script absent
+     */
+    protected static function daemonCommand(): string {
+        $script = realpath(self::DAEMON_SCRIPT);
+        if (!file_exists(self::VENV_PYTHON)) {
+            throw new \RuntimeException('Python venv not found: ' . self::VENV_PYTHON);
+        }
+        if ($script === false) {
+            throw new \RuntimeException('Daemon script not found: ' . self::DAEMON_SCRIPT);
+        }
+        $callbackUrl = network::getNetworkAccess('internal', 'http:127.0.0.1:port:comp') . '/plugins/Nut_free/core/php/jeeNut_free.php';
+
+        return self::VENV_PYTHON . ' ' . escapeshellarg($script)
+            . ' --socketport '    . (int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT)
+            . ' --callback '      . escapeshellarg($callbackUrl)
+            . ' --apikey '        . escapeshellarg(jeedom::getApiKey('Nut_free'))
+            . ' --loglevel '      . escapeshellarg(log::convertLogLevel(log::getLogLevel('Nut_free')) ?: 'error')
+            . ' --pluginversion ' . escapeshellarg(config::byKey('pluginVersion', 'Nut_free', '0.0.0'))
+            . ' --cyclepolling '  . self::cycleSetting('cyclePolling', 60.0, 10.0)
+            . ' --cyclewatcher '  . self::cycleSetting('cycleWatcher', 5.0, 1.0)
+            . ' --cyclefactor '   . (float) config::byKey('cycleFactor', 'Nut_free', '1.0')
+            . ' --pid '           . escapeshellarg(self::daemonPidFile())
+            . ' >> ' . log::getPathToLog('Nut_free_daemon') . ' 2>&1';
     }
 
     public static function deamon_stop(): void {
-        $pidFile = jeedom::getTmpFolder(__CLASS__) . '/deamon.pid';
-        if (file_exists($pidFile)) {
-            $pid = (int) trim((string) file_get_contents($pidFile));
-            if ($pid > 0) {
-                // SIGTERM uniquement (pas de SIGKILL immédiat) → le daemon gère son arrêt proprement
-                system::kill($pid, false);
-                // Attendre la fin du processus (max 3s par paliers de 100ms)
-                for ($i = 0; $i < 30 && file_exists($pidFile); $i++) {
-                    usleep(100000);
-                }
+        $pid = self::daemonPid();
+        if ($pid > 0) {
+            // SIGTERM uniquement (pas de SIGKILL immédiat) → le daemon gère son arrêt proprement
+            system::kill($pid, false);
+            // Attendre la fin du processus (max 3s par paliers de 100ms)
+            for ($i = 0; $i < 30 && @posix_getsid($pid) !== false; $i++) {
+                usleep(100000);
             }
-            @unlink($pidFile);
         }
-        // Filet de sécurité si le processus traîne encore
+        @unlink(self::daemonPidFile());
+        // Démon bloqué, en cours de démarrage ou sans fichier PID
         system::kill('nutfreed.py');
-        system::fuserk((int) config::byKey('socketPort', 'Nut_free', self::DAEMON_PORT));
         log::add('Nut_free', 'info', '[DAEMON] Stopped');
     }
 

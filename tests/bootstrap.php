@@ -30,11 +30,17 @@ foreach (['core', 'data', 'plugin_info'] as $directory) {
 if (!symlink($sshManager . '/vendor', $root . '/plugins/sshmanager/vendor')) {
     throw new RuntimeException('Lien vers vendor/ de SSH Manager impossible');
 }
+// Copie du faux Core de SSH Manager, avec les méthodes de NutFreeSystemFake dans sa classe system
+$fakeCore = str_replace("\nclass system {\n", "\nclass system {\n    use NutFreeSystemFake;\n", file_get_contents($sshManager . '/tests/Support/JeedomCore.php'), $replaced);
+if ($replaced !== 1) {
+    throw new RuntimeException('Classe system introuvable dans le faux Core de SSH Manager');
+}
+file_put_contents($root . '/core/php/JeedomCore.php', $fakeCore);
 file_put_contents(
     $root . '/core/php/core.inc.php',
     "<?php\n// Faux Core des tests (tests/bootstrap.php)\n"
-    . 'require_once ' . var_export($sshManager . '/tests/Support/JeedomCore.php', true) . ";\n"
     . 'require_once ' . var_export(__DIR__ . '/Support/NutFreeCore.php', true) . ";\n"
+    . 'require_once ' . var_export($root . '/core/php/JeedomCore.php', true) . ";\n"
 );
 
 require_once $root . '/plugins/sshmanager/core/class/sshmanager.class.php';
@@ -45,6 +51,7 @@ require_once $sshManager . '/tests/Support/HostFactory.php';
 require_once $sshManager . '/tests/Support/SshManagerTestCase.php';
 require_once __DIR__ . '/Support/NutFreeTestCase.php';
 require_once __DIR__ . '/Support/SshProbe.php';
+require_once __DIR__ . '/Support/DaemonProbe.php';
 
 /**
  * Supprime l'arborescence de test. Un lien symbolique est supprimé sans être suivi : le vendor/ de SSH Manager n'est

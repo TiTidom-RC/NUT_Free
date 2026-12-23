@@ -125,7 +125,7 @@ class jeedom_com:
 
     def test(self):
         try:
-            response = requests.get(self._url + "?apikey=" + self._apikey, verify=False)
+            response = requests.get(self._url + "?apikey=" + self._apikey, timeout=10, verify=False)
             if response.status_code != requests.codes.ok:
                 logging.error(
                     '[DAEMON][COM][TEST] Callback error "%s" :: %s. Please check your network configuration page',
@@ -266,8 +266,11 @@ class jeedom_utils:
     def write_pid(path):
         pid = str(os.getpid())
         logging.debug("[DAEMON][UTILS] Writing PID %s to %s", pid, path)
-        with open(path, "w") as f:
+        # En une fois : Jeedom ne lit jamais un fichier incomplet
+        temporary = f"{path}.{pid}"
+        with open(temporary, "w") as f:
             f.write("%s\n" % pid)
+        os.replace(temporary, path)
 
     @staticmethod
     def remove_accents(input_str):
