@@ -105,6 +105,23 @@ final class SshCommandTest extends NutFreeTestCase {
         yield 'caractères du shell et accents' => ["Écran l'onduleur \$HOME `id` ü"];
     }
 
+    public function testUnreachableHostSetsTheConnectionToKo(): void {
+        // Port fermé : connexion refusée ; nom de l'onduleur pas encore détecté
+        $host = HostFactory::passwordHost('utilisateur', 'motdepasse', [\sshmanager::CONFIG_HOST => '127.0.0.1', \sshmanager::CONFIG_PORT => '1']);
+        $eqLogic = self::equipment(['connexionMode' => 'ssh', 'SSHHostId' => (string) $host->getId()]);
+        $cnx = new \Nut_freeCmd();
+        $cnx->setLogicalId('cnx');
+        $cnx->setEqLogic_id($eqLogic->getId());
+        $cnx->setType('info');
+        $cnx->save();
+        $cnx->event('OK');
+
+        $eqLogic->getInfosSSH();
+
+        $this->assertSame('KO', $cnx->execCmd());
+        $this->assertCount(1, $this->logMessagesContaining('UPS auto-detection failed', 'Nut_free', 'error'));
+    }
+
     public function testListOutput(): void {
         $this->assertSame("[battery.charge.low]\nValue: 10", $this->listNutSSH('upsrw', "printf '[battery.charge.low]\\nValue: 10\\n'"));
     }

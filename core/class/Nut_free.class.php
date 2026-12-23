@@ -1376,6 +1376,16 @@ class Nut_free extends eqLogic {
         ]);
     }
 
+    /**
+     * « Connexion » (cnx) d'un équipement en mode SSH : l'onduleur a pu être lu (OK) ou non (KO) par le relevé.
+     */
+    private function setConnectionState(string $state): void {
+        $cnxCmd = $this->getCmd('info', 'cnx');
+        if (is_object($cnxCmd)) {
+            $cnxCmd->event($state);
+        }
+    }
+
     public function getInfosSSH(): void {
         if (!$this->getIsEnable()) return;
 
@@ -1387,30 +1397,28 @@ class Nut_free extends eqLogic {
         // --- Vérification SSH-Manager (à installer par la configuration du plugin) ---
         if (($missing = self::sshManagerMissing()) !== null) {
             log::add('Nut_free', 'warning', '[' . $equipment . '] ' . $missing);
-            $cnxCmd = $this->getCmd('info', 'cnx');
-            if (is_object($cnxCmd)) {
-                $cnxCmd->event('KO');
-            }
+            $this->setConnectionState('KO');
             return;
         }
         // Refusé à la sauvegarde (preSave) : ne vient que d'une configuration antérieure
         if (empty($sshHostId)) {
             log::add('Nut_free', 'warning', '[' . $equipment . '] No SSH host selected: collection not possible');
+            $this->setConnectionState('KO');
             return;
         }
 
         $ups = $this->resolveUpsNameSSH($sshHostId);
-        if (empty($ups)) return;
+        if ($ups === '') {
+            $this->setConnectionState('KO');
+            return;
+        }
 
         // --- Collecte unique de toutes les variables NUT (1 seul appel SSH) ---
         try {
             $allVarsRaw = self::sshOutput($this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups)));
         } catch (\Throwable $e) {
             log::add('Nut_free', 'error', '[' . $equipment . '] upsc failed: ' . self::maskSecrets($e->getMessage()));
-            $cnxCmd = $this->getCmd('info', 'cnx');
-            if (is_object($cnxCmd)) {
-                $cnxCmd->event('KO');
-            }
+            $this->setConnectionState('KO');
             return;
         }
 
@@ -1474,10 +1482,7 @@ class Nut_free extends eqLogic {
         }
 
         // Marquer la connexion SSH comme OK (toutes les passes terminées)
-        $cnxCmd = $this->getCmd('info', 'cnx');
-        if (is_object($cnxCmd)) {
-            $cnxCmd->event('OK');
-        }
+        $this->setConnectionState('OK');
 
         log::add('Nut_free', 'debug', '--- [' . $equipment . '] SSH collection end ---');
     }
