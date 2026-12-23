@@ -7,18 +7,19 @@ use NutFree\Tests\Support\SshProbe;
 
 /**
  * Onduleur renommé ou remplacé sur le serveur NUT, mode SSH avec auto-détection : de nouveau détecté par le relevé quand
- * le serveur ne connaît plus son nom et ne déclare qu'un onduleur. Avec plusieurs onduleurs, le plugin ne choisit pas à
+ * il n'est plus dans la liste du serveur et que celui-ci ne déclare qu'un onduleur. Seule cette liste compte, jamais le
+ * texte de l'erreur. Avec plusieurs onduleurs, le plugin ne choisit pas à
  * la place de l'utilisateur. Un nom saisi n'est jamais remplacé, une action ne change jamais d'onduleur.
  */
 final class SshRenamedUpsTest extends NutFreeTestCase {
     private const DATA = 'ups.status: OL';
 
-    private static function unknownUps(): \sshmanager_commandResult {
-        return self::commandResult(\sshmanager_commandStatus::Completed, '', "Init SSL without certificate database\nError: Unknown UPS\n", 1);
+    private static function failure(): \sshmanager_commandResult {
+        return self::commandResult(\sshmanager_commandStatus::Completed, '', "texte quelconque\n", 1);
     }
 
     public function testRenamedUpsIsReadInTheSameCollection(): void {
-        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => [self::unknownUps(), self::DATA], 'upsc-list' => "nouveau\n"]);
+        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => [self::failure(), self::DATA], 'upsc-list' => "nouveau\n"]);
 
         $eqLogic->getInfosSSH();
 
@@ -30,7 +31,7 @@ final class SshRenamedUpsTest extends NutFreeTestCase {
     }
 
     public function testSeveralUpsLeaveTheChoiceToTheUser(): void {
-        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => self::unknownUps(), 'upsc-list' => "ups1\nups2\n"]);
+        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => self::failure(), 'upsc-list' => "ups1\nups2\n"]);
 
         $eqLogic->getInfosSSH();
 
@@ -44,7 +45,7 @@ final class SshRenamedUpsTest extends NutFreeTestCase {
     }
 
     public function testNoUpsLeft(): void {
-        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => self::unknownUps(), 'upsc-list' => '']);
+        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upsc' => self::failure(), 'upsc-list' => '']);
 
         $eqLogic->getInfosSSH();
 
@@ -52,9 +53,32 @@ final class SshRenamedUpsTest extends NutFreeTestCase {
         $this->assertSame('ancien', $eqLogic->getConfiguration('upsDetected'));
     }
 
-    public function testOtherFailuresDoNotDetectAgain(): void {
-        $stale = self::commandResult(\sshmanager_commandStatus::Completed, '', "Error: Data stale\n", 1);
-        foreach ([new \Exception('connection refused'), $stale] as $failure) {
+    public function testUpsStillOnTheServerIsKept(): void {
+        // Autre échec, comme un pilote arrêté : l'onduleur est toujours dans la liste, même avec d'autres
+        $eqLogic = SshProbe::create(['upsDetected' => 'ups2'], ['upsc' => self::failure(), 'upsc-list' => "ups1\nups2\n"]);
+
+        $eqLogic->getInfosSSH();
+
+        $this->assertSame(["upsc 'ups2'", 'upsc -l'], $eqLogic->_commands);
+        $this->assertSame('KO', $eqLogic->connection());
+        $this->assertSame('ups2', $eqLogic->getConfiguration('upsDetected'));
+        $this->assertSame([], $this->logMessages('Nut_free', 'warning'));
+        $this->assertCount(1, $this->logMessages('Nut_free', 'error'));
+    }
+
+    public function testStoppedNutServerKeepsTheUps(): void {
+        $eqLogic = SshProbe::create(['upsDetected' => 'ups'], ['upsc' => self::failure(), 'upsc-list' => self::failure()]);
+
+        $eqLogic->getInfosSSH();
+
+        $this->assertSame('KO', $eqLogic->connection());
+        $this->assertSame('ups', $eqLogic->getConfiguration('upsDetected'));
+        $this->assertCount(1, $this->logMessages('Nut_free', 'error'));
+    }
+
+    public function testListIsNotReadWhenTheHostDoesNotAnswer(): void {
+        $timeout = self::commandResult(\sshmanager_commandStatus::TimedOut, '', '', null);
+        foreach ([new \Exception('connection refused'), $timeout] as $failure) {
             $eqLogic = SshProbe::create(['upsDetected' => 'ups'], ['upsc' => $failure]);
 
             $eqLogic->getInfosSSH();
@@ -65,7 +89,7 @@ final class SshRenamedUpsTest extends NutFreeTestCase {
     }
 
     public function testNameEnteredByTheUserIsNeverReplaced(): void {
-        $eqLogic = SshProbe::create(['upsAutoSelect' => 'manual', 'ups' => 'saisi'], ['upsc' => self::unknownUps(), 'upsc-list' => 'autre']);
+        $eqLogic = SshProbe::create(['upsAutoSelect' => 'manual', 'ups' => 'saisi'], ['upsc' => self::failure(), 'upsc-list' => 'autre']);
 
         $eqLogic->getInfosSSH();
 
@@ -74,7 +98,7 @@ final class SshRenamedUpsTest extends NutFreeTestCase {
     }
 
     public function testActionNeverChangesUps(): void {
-        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upscmd' => self::unknownUps(), 'upsc-list' => 'autre']);
+        $eqLogic = SshProbe::create(['upsDetected' => 'ancien'], ['upscmd' => self::failure(), 'upsc-list' => 'autre']);
         $action = new \Nut_freeCmd();
         $action->setEqLogic_id($eqLogic->getId());
         $action->setType('action');

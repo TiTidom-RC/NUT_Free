@@ -1153,13 +1153,6 @@ class Nut_free extends eqLogic {
     }
 
     /**
-     * Le serveur NUT répond qu'il ne connaît pas l'onduleur demandé (« Error: Unknown UPS » d'upsc).
-     */
-    private static function isUnknownUps(sshmanager_commandResult $result): bool {
-        return $result->status === sshmanager_commandStatus::Completed && !$result->isSuccess() && str_contains($result->errorOutput, 'Unknown UPS');
-    }
-
-    /**
      * Sortie d'erreur d'une commande NUT, sans la ligne « Init SSL without certificate database » (information des
      * clients NUT, écrite même en cas de succès), sur une seule ligne.
      */
@@ -1478,10 +1471,13 @@ class Nut_free extends eqLogic {
         // --- Collecte unique de toutes les variables NUT (1 seul appel SSH) ---
         try {
             $result = $this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups));
-            // Onduleur renommé ou remplacé (auto-détection) : détecté de nouveau, puis lu dans le même relevé
-            if (self::isUnknownUps($result) && $this->getConfiguration('upsAutoSelect', 'auto') !== 'manual') {
-                $ups = $this->detectUpsSSH($sshHostId);
-                $result = $this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($ups));
+            // Lecture en échec (auto-détection) : la liste du serveur dit si l'onduleur a été renommé ou remplacé ; si
+            // oui, il est lu dans le même relevé
+            if (!$result->isSuccess() && $result->status === sshmanager_commandStatus::Completed && $this->getConfiguration('upsAutoSelect', 'auto') !== 'manual') {
+                $detected = $this->detectUpsSSH($sshHostId);
+                if ($detected !== $ups) {
+                    $result = $this->runSSH($sshHostId, 'upsc', 'upsc ' . self::shellQuote($detected));
+                }
             }
             $allVarsRaw = self::sshOutput($result);
         } catch (\Throwable $e) {
