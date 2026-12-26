@@ -124,18 +124,6 @@ function Nut_free_install(): void {
     Nut_free_initDefaultConfig();
     Nut_free_restrictApiToLocalhost();
 
-    $dependencyInfo = Nut_free::dependancy_info();
-    if (!isset($dependencyInfo['state'])) {
-        message::add('Nut_free', __('Veuillez vérifier les dépendances', __FILE__));
-    } elseif ($dependencyInfo['state'] == 'nok') {
-        try {
-            $plugin = plugin::byId('Nut_free');
-            $plugin->dependancy_install();
-        } catch (\Throwable) {
-            message::add('Nut_free', __('Une erreur est survenue à la mise à jour automatique des dépendances. Vérifiez les logs et relancez les dépendances manuellement', __FILE__));
-        }
-    }
-
     // Mise à jour des commandes de tous les équipements existants
     Nut_free::createCmd();
 }
