@@ -22,6 +22,18 @@ if TYPE_CHECKING:
     from nutfreed import NutDevice
 
 
+def boundedCycle(value: str | None, default: float, minimum: float) -> float:
+    """
+    Durée d'un cycle (secondes) reçue en argument : virgule acceptée comme séparateur décimal ; valeur absente,
+    non numérique ou inférieure au minimum remplacée par la valeur par défaut (un cycle à 0 tournerait sans pause).
+    """
+    try:
+        cycle = float(str(value).strip().replace(',', '.'))
+    except (TypeError, ValueError):
+        return default
+    return cycle if cycle >= minimum else default
+
+
 class Config:
     # --- Constantes immuables au niveau classe ---
     heartbeatFrequency: Final[int] = 600  # intervalle heartbeat en secondes
@@ -32,12 +44,12 @@ class Config:
     def __init__(self) -> None:
         # --- État d'exécution ---
         self.IS_ENDING: bool = False
-        self.heartbeatLastTime: int = int(time.time())
+        self.heartbeatLastTime: float = time.monotonic()  # horloge monotone (voir Loops.mainLoop)
 
         # --- Configuration (valorisée par les args CLI) ---
         self.pluginVersion: str = '0.0.0'
         self.logLevel: str = 'error'
-        self.socketPort: int = 55113
+        self.socketPort: int = 61113
         self.socketHost: str = '127.0.0.1'
         self.pidFile: str = ''
         self.apiKey: str = ''
@@ -56,6 +68,7 @@ class Config:
         self.devicesLock: threading.Lock = threading.Lock()
         self.watcherStopEvents: dict[str, threading.Event] = {}  # dict[eqLogicId, Event]
         self.deviceLastStatus: dict[str, str] = {}               # dict[eqLogicId, ups.status]
+        self.connectionLock: threading.Lock = threading.Lock()   # état de la communication (NutDevice.connectionOk)
 
 
 class Comm:

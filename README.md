@@ -63,7 +63,7 @@ Les commandes supplémentaires (tensions, fréquences, températures, variables 
 
 | Paramètre | Description | Défaut |
 |---|---|---|
-| Port Socket Interne | Port de communication PHP ↔ daemon | `55113` |
+| Port Socket Interne | Port de communication PHP ↔ daemon | `61113` |
 | Intervalle de polling | Fréquence de collecte complète (mode NUT) | `60` s |
 | Intervalle du surveillant de statut | Fréquence du StatusWatcher `ups.status` (mode NUT) | `5` s |
 | Fréquence des cycles | Facteur multiplicateur des cycles internes du daemon | `1.0` (Normal) |
