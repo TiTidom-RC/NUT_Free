@@ -17,10 +17,9 @@
  */
 
 /**
- * Callback HTTP reçu par le daemon Python nutfreed.
+ * Callback HTTP reçu par le daemon Python nutfreed, clé API dans l'en-tête X-Api-Key.
  * Format attendu (POST JSON) :
  * {
- *   "apikey": "...",
  *   "update": {
  *     "<eqLogicId>": {
  *       "<logicalId>": "<value>",
@@ -32,104 +31,125 @@
  */
 
 try {
-    require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+    require_once __DIR__ . '/../../../../core/php/core.inc.php';
 
-    // ----- Lecture du corps POST (une seule fois) -----
-    $body = file_get_contents('php://input');
-    if (empty($body)) {
-        log::add('Nut_free', 'warning', '[CALLBACK] Corps POST vide');
-        echo json_encode(['status' => 'ok']);
+    header('Content-Type: application/json');
+    if (!Nut_free::checkCallbackApiKey()) {
+        log::add('Nut_free', 'warning', '[CALLBACK] Access denied (API key or address not allowed)');
+        http_response_code(403); // sans lui, PHP répond 200 et le démon croit sa clé acceptée
+        echo json_encode(['status' => 'error', 'message' => 'Access denied']);
         exit;
     }
-
-    $data = json_decode($body, true);
-    if (!is_array($data)) {
-        log::add('Nut_free', 'error', '[CALLBACK] JSON invalide :: ' . $body);
+    // Message redirigé (de HTTP vers HTTPS, par exemple) : il arrive en GET, sans son contenu
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        log::add('Nut_free', 'warning', '[CALLBACK] POST expected (HTTP redirection?)');
+        http_response_code(405);
+        header('Allow: POST');
+        echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
+        exit;
+    }
+    $body = file_get_contents('php://input');
+    $result = json_decode($body, true);
+    if (!is_array($result)) {
+        log::add('Nut_free', 'error', '[CALLBACK] Invalid JSON (' . json_last_error_msg() . ', ' . strlen($body) . ' bytes)');
         http_response_code(400);
         echo json_encode(['status' => 'error', 'message' => 'Invalid JSON']);
         exit;
     }
-
-    // ----- Vérification API key -----
-    $apikey = init('apikey');
-    if (empty($apikey) && isset($data['apikey'])) {
-        $apikey = $data['apikey'];
-    }
-
-    if (!jeedom::apiAccess($apikey, 'Nut_free')) {
-        log::add('Nut_free', 'error', '[CALLBACK] Accès refusé : clé API invalide');
-        http_response_code(403);
-        echo json_encode(['status' => 'error', 'message' => 'Access denied']);
+    // Vérification faite par le démon à son démarrage
+    if (isset($result['test'])) {
+        echo json_encode(['status' => 'ok']);
         exit;
     }
 
     // ----- Traitement des événements daemon -----
-    if (isset($data['daemonStarted'])) {
-        if ($data['daemonStarted'] === '1') {
-            log::add('Nut_free', 'info', '[CALLBACK] Démon démarré');
+    if (isset($result['daemonStarted'])) {
+        if ($result['daemonStarted'] === '1') {
+            log::add('Nut_free', 'info', '[CALLBACK] Daemon started');
         }
         echo json_encode(['status' => 'ok']);
         exit;
     }
 
-    if (isset($data['heartbeat'])) {
-        if ($data['heartbeat'] === '1') {
-            log::add('Nut_free', 'info', '[CALLBACK] Démon :: Heartbeat (' . config::byKey('heartbeatFrequency', 'Nut_free', 600) . 's)');
+    if (isset($result['heartbeat'])) {
+        if ($result['heartbeat'] === '1') {
+            log::add('Nut_free', 'info', '[CALLBACK] Daemon :: Heartbeat (' . config::byKey('heartbeatFrequency', 'Nut_free', 600) . 's)');
         }
         echo json_encode(['status' => 'ok']);
         exit;
     }
 
     // ----- Traitement du résultat discover_all -----
-    if (isset($data['discover_result'])) {
-        foreach ($data['discover_result'] as $eqLogicId => $payload) {
+    if (isset($result['discover_result'])) {
+        foreach ($result['discover_result'] as $eqLogicId => $payload) {
             if (!is_array($payload)) {
                 continue;
             }
-            /** @var Nut_free $eqLogic */
             $eqLogic = Nut_free::byId($eqLogicId);
-            if (!is_object($eqLogic)) {
-                log::add('Nut_free', 'warning', '[CALLBACK] discover_result :: eqLogic introuvable : ' . $eqLogicId);
+            if (!$eqLogic instanceof Nut_free) {
+                log::add('Nut_free', 'warning', '[CALLBACK] discover_result :: eqLogic not found: ' . $eqLogicId);
                 continue;
             }
             $equipment = $eqLogic->getName();
             if (isset($payload['error'])) {
-                log::add('Nut_free', 'error', '[CALLBACK][' . $equipment . '] discover_result :: erreur :: ' . $payload['error']);
+                log::add('Nut_free', 'error', '[CALLBACK][' . $equipment . '] discover_result :: error :: ' . $payload['error']);
                 $eqLogic->setConfiguration('discover_error', $payload['error']);
                 $eqLogic->setConfiguration('discover_status', 'error');
                 $eqLogic->save();
                 continue;
             }
             Nut_free::createDynamicCmd($eqLogic, $payload);
-            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] discover_result :: synchronisation terminée');
+            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] discover_result :: synchronization complete');
         }
         echo json_encode(['status' => 'ok']);
         exit;
     }
 
+    // ----- Onduleurs détectés par le démon (peuvent accompagner des valeurs) -----
+    if (isset($result['upsDetected']) && is_array($result['upsDetected'])) {
+        Nut_free::storeDaemonUps($result['upsDetected']);
+    }
+
+    // ----- Actions en échec -----
+    if (isset($result['actionFailed']) && is_array($result['actionFailed'])) {
+        foreach ($result['actionFailed'] as $eqLogicId => $failure) {
+            $eqLogic = Nut_free::byId($eqLogicId);
+            if ($eqLogic instanceof Nut_free) {
+                $reason = Nut_free::maskSecrets($failure['reason']);
+                log::add('Nut_free', 'error', '[' . $eqLogic->getName() . '] ' . $failure['action'] . ' failed: ' . $reason);
+                $eqLogic->checkAndUpdateCmd('cmd_result', $failure['action'] . ' → KO: ' . $reason);
+                $eqLogic->refreshWidget();
+            }
+        }
+    }
+
     // ----- Traitement des mises à jour -----
-    if (!isset($data['update']) || !is_array($data['update'])) {
-        log::add('Nut_free', 'debug', '[CALLBACK] Aucune clé "update" dans le payload');
+    if (!isset($result['update']) || !is_array($result['update'])) {
+        log::add('Nut_free', 'debug', '[CALLBACK] No "update" key in payload');
         echo json_encode(['status' => 'ok']);
         exit;
     }
 
-    foreach ($data['update'] as $eqLogicId => $values) {
+    foreach ($result['update'] as $eqLogicId => $values) {
         if (!is_array($values)) {
             continue;
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
-            log::add('Nut_free', 'warning', '[CALLBACK] eqLogic introuvable (supprimé ?) : ' . $eqLogicId);
+        if (!$eqLogic instanceof Nut_free) {
+            log::add('Nut_free', 'warning', '[CALLBACK] eqLogic not found (removed?): ' . $eqLogicId);
             continue;
         }
 
         $equipment = $eqLogic->getName();
 
         if (!$eqLogic->getIsEnable()) {
-            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] désactivé, ignoré');
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] disabled, ignored');
+            continue;
+        }
+        // Valeurs du démon arrivées après un passage en mode SSH : ce mode a sa propre collecte
+        if ($eqLogic->getConfiguration('connexionMode', 'nut') !== 'nut') {
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] SSH mode, daemon values ignored');
             continue;
         }
 
@@ -137,7 +157,7 @@ try {
         foreach ($values as $logicalId => $value) {
             $cmd = $eqLogic->getCmd('info', $logicalId);
             if (!is_object($cmd)) {
-                log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] Commande introuvable : ' . $logicalId);
+                log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] Command not found: ' . $logicalId);
                 continue;
             }
             $cmd->event($value);
@@ -151,30 +171,24 @@ try {
             if (empty($derivedFrom) || !isset($values[$derivedFrom])) continue;
             if (array_key_exists($cmd->getLogicalId(), $values)) continue; // déjà fourni par le daemon
 
-            $sourceValue = $values[$derivedFrom];
-            $result      = $sourceValue;
+            $derived = Nut_free::derivedValue($cmd->getLogicalId(), (string) $values[$derivedFrom]);
 
-            if ($cmd->getLogicalId() === 'ups_status_label') {
-                $result = Nut_free::translateUpsStatus($sourceValue);
-            } elseif ($cmd->getUnite() === 'min' && trim($sourceValue) !== '-1' && is_numeric($sourceValue)) {
-                $result = (string) round((float) $sourceValue / 60, 2);
-            }
-
-            $cmd->event($result);
+            $cmd->event($derived);
             $updatedCount++;
-            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] ' . $cmd->getLogicalId() . ' = ' . $result . ' (dérivé de ' . $derivedFrom . ')');
+            log::add('Nut_free', 'debug', '[CALLBACK][' . $equipment . '] ' . $cmd->getLogicalId() . ' = ' . $derived . ' (derived from ' . $derivedFrom . ')');
         }
 
         if ($updatedCount > 0) {
             $eqLogic->refreshWidget();
-            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] ' . $updatedCount . ' valeur(s) mise(s) à jour');
+            log::add('Nut_free', 'info', '[CALLBACK][' . $equipment . '] ' . $updatedCount . ' value(s) updated');
         }
     }
 
     echo json_encode(['status' => 'ok']);
 
 } catch (\Throwable $e) {
-    log::add('Nut_free', 'error', '[CALLBACK] Exception :: ' . $e->getMessage());
+    $message = Nut_free::maskSecrets($e->getMessage());
+    log::add('Nut_free', 'error', '[CALLBACK] Exception :: ' . $message);
     http_response_code(500);
-    echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+    echo json_encode(['status' => 'error', 'message' => $message]);
 }
