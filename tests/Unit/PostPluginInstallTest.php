@@ -28,6 +28,19 @@ final class PostPluginInstallTest extends NutFreeTestCase {
         $this->assertSame('55113', \config::byKey('socketPort', 'Nut_free'));
     }
 
+    /**
+     * Installation des dépendances laissée au Core, qui la lance après ces fonctions et réessaie si un autre plugin installe les
+     * siennes : la liste des bibliothèques attendues est à jour avant sa vérification.
+     */
+    public function testDependenciesAreInstalledByTheCore(): void {
+        $install = (string) file_get_contents(dirname(__DIR__, 2) . '/plugin_info/install.php');
+        foreach (['install', 'update'] as $type) {
+            $this->assertSame(1, preg_match('/^function Nut_free_' . $type . '\(.*?^}$/ms', $install, $function));
+            $this->assertStringContainsString('Nut_free::getPythonDepFromRequirements();', $function[0]);
+            $this->assertDoesNotMatchRegularExpression('/dependancy_(info|install)\(/', $function[0]);
+        }
+    }
+
     public function testDevelopmentFilesOfOldVersionsAreRemoved(): void {
         // Tout fichier exclu de l'archive peut venir d'une ancienne version : la mise à jour du Core ne supprime rien
         preg_match_all('/^(\/\S+) export-ignore$/m', (string) file_get_contents(dirname(__DIR__, 2) . '/.gitattributes'), $excluded);
