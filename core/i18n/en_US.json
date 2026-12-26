@@ -221,8 +221,6 @@
         "Activation du plugin NUT Free (version %s)": "Enabling the NUT Free plugin (version %s)",
         "Configuration": "Configuration",
         "Mise à jour du plugin NUT Free (version %s)": "Update to the NUT Free plugin (version %s)",
-        "SSH Manager 2.0 minimum est nécessaire pour le mode SSH : installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin NUT Free": "SSH Manager 2.0 or later is required for SSH mode: install it, update it, or enable it from the NUT Free plugin settings",
-        "Une erreur est survenue à la mise à jour automatique des dépendances. Vérifiez les logs et relancez les dépendances manuellement": "An error occurred during the automatic update of dependencies. Check the logs and restart the dependencies manually.",
-        "Veuillez vérifier les dépendances": "Please check dependencies"
+        "SSH Manager 2.0 minimum est nécessaire pour le mode SSH : installez-le, mettez-le à jour ou activez-le depuis la configuration du plugin NUT Free": "SSH Manager 2.0 or later is required for SSH mode: install it, update it, or enable it from the NUT Free plugin settings"
     }
 }
