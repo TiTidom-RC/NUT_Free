@@ -22,14 +22,14 @@
  */
 
 try {
-    require_once dirname(__FILE__) . '/../../../../core/php/core.inc.php';
+    require_once __DIR__ . '/../../../../core/php/core.inc.php';
     include_file('core', 'authentification', 'php');
 
     if (!isConnect('admin')) {
         throw new Exception(__('401 - Accès non autorisé', __FILE__));
     }
 
-    ajax::init(array());
+    ajax::init([]);
 
     // ----- Action : Synchroniser toutes les commandes dynamiques avec l'onduleur -----
     if (init('action') == 'discoverAll') {
@@ -39,9 +39,8 @@ try {
             throw new Exception(__('ID équipement manquant', __FILE__));
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
+        if (!$eqLogic instanceof Nut_free) {
             throw new Exception(__('Équipement introuvable', __FILE__));
         }
 
@@ -52,22 +51,30 @@ try {
         $mode = $eqLogic->getConfiguration('connexionMode', 'nut');
         if ($mode === 'nut') {
             // Mode NUT : découverte async via le daemon Python
-            $sent = Nut_free::sendToDaemon(array(
+            $sent = Nut_free::sendToDaemon([
                 'action'    => 'discover_all',
                 'eqLogicId' => $eqLogicId,
-            ));
+            ]);
             if (!$sent) {
-                throw new Exception(__('Impossible de contacter le démon (vérifiez qu\'il est démarré)', __FILE__));
+                // Demande non partie : le statut ne reste pas « en attente »
+                $message = __('Impossible de contacter le démon (vérifiez qu\'il est démarré)', __FILE__);
+                $eqLogic->setConfiguration('discover_status', 'error');
+                $eqLogic->setConfiguration('discover_error', $message);
+                $eqLogic->save();
+                throw new Exception($message);
             }
         } else {
-            // Mode SSH : découverte synchrone directement en PHP
+            // Mode SSH : découverte synchrone directement en PHP. Le motif (en anglais, comme celui du démon en mode NUT)
+            // est gardé pour la page de l'équipement, qui l'affiche après sa propre phrase traduite
             try {
                 $eqLogic->discoverSSH();
             } catch (\Throwable $e) {
+                $reason = Nut_free::maskSecrets($e->getMessage());
+                log::add('Nut_free', 'warning', '[' . $eqLogic->getName() . '][discoverSSH] Synchronization failed: ' . $reason);
                 $eqLogic->setConfiguration('discover_status', 'error');
-                $eqLogic->setConfiguration('discover_error', $e->getMessage());
+                $eqLogic->setConfiguration('discover_error', $reason);
                 $eqLogic->save();
-                throw $e;
+                throw new Exception(sprintf(__('Synchronisation impossible : %s', __FILE__), $reason));
             }
         }
 
@@ -82,9 +89,8 @@ try {
             throw new Exception(__('ID équipement manquant', __FILE__));
         }
 
-        /** @var Nut_free $eqLogic */
         $eqLogic = Nut_free::byId($eqLogicId);
-        if (!is_object($eqLogic)) {
+        if (!$eqLogic instanceof Nut_free) {
             throw new Exception(__('Équipement introuvable', __FILE__));
         }
 
@@ -93,7 +99,14 @@ try {
         ajax::success(__('ok', __FILE__));
     }
 
-    throw new Exception(__('Action inconnue : ' . init('action'), __FILE__));
+    // ----- Action : installer ou mettre à jour SSH Manager (canal ou branche choisi), puis l'activer -----
+    if (init('action') == 'installSSHManager') {
+        $message = Nut_free::installSSHManager((string) init('source'), (string) init('channel'));
+        $state = Nut_free::sshManagerState();
+        ajax::success(['message' => $message, 'source' => $state['source'], 'channel' => $state['channel']]);
+    }
+
+    throw new Exception(sprintf(__('Action inconnue : %s', __FILE__), init('action')));
 
 } catch (\Throwable $e) {
     ajax::error($e->getMessage(), $e->getCode());

@@ -56,6 +56,3 @@ cache/
 id_rsa*
 .env
 .env.local
-
-# Documentation Interne
-resources/_docs/

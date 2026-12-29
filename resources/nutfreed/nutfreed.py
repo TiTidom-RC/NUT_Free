@@ -23,7 +23,7 @@ Communication :
   daemon → PHP : HTTP POST vers callback URL (jeeNut_free.php)
 
 Actions reçues via socket :
-  update_devices  : remplace toute la liste des équipements à surveiller
+  set_devices     : remplace toute la liste des équipements à surveiller
   add_device      : ajoute/met à jour un équipement
   remove_device   : supprime un équipement de la liste de polling
   query_now       : force une interrogation immédiate d'un équipement
@@ -34,10 +34,13 @@ Actions reçues via socket :
 """
 
 import logging
+import os
+import secrets
 import sys
 from pathlib import Path
 import socket
 import time
+import traceback
 import signal
 import json
 import argparse
@@ -47,20 +50,20 @@ from typing import Any
 
 # --- Import pynutclient ---
 try:
-    from PyNUTClient.PyNUT import PyNUTClient
+    from PyNUTClient.PyNUT import PyNUTClient, PyNUTError
 except ImportError as e:
-    print(f'[DAEMON][IMPORT] ERREUR : pynutclient introuvable :: {e}')
+    print(f'[DAEMON][IMPORT] ERROR: pynutclient not found :: {e}')
     sys.exit(1)
 
 # --- Import Jeedom lib ---
 try:
     from jeedom.jeedom import jeedom_utils, jeedom_com, jeedom_socket, JEEDOM_SOCKET_MESSAGE
 except ImportError as e:
-    print(f'[DAEMON][IMPORT] ERREUR : jeedom lib introuvable :: {e}')
+    print(f'[DAEMON][IMPORT] ERROR: jeedom lib not found :: {e}')
     sys.exit(1)
 
 # --- Import Config ---
-from utils import Config, Comm
+from utils import Config, Comm, boundedCycle
 
 # ---------------------------------------------------------------------------
 # Commandes statiques Jeedom — set minimal garanti sur tous les onduleurs :
@@ -86,6 +89,10 @@ class NutDevice:
     nutUsername: str | None = None  # username upsd (None = pas d'authentification)
     nutPassword: str | None = None  # mot de passe upsd (None = pas d'authentification)
     resolvedUpsName: str | None = None  # nom résolu et mis en cache après la première détection
+    detectedUpsName: str | None = None  # dernier nom auto-détecté (reçu de Jeedom au démarrage), gardé après un échec
+                                        # de lecture (voir _selectUps)
+    upsChoiceNeeded: bool = False       # plusieurs onduleurs possibles : avertissement déjà écrit
+    connectionOk: bool | None = None    # dernière lecture de l'onduleur réussie ou non (None : pas encore lu)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> 'NutDevice':
@@ -101,16 +108,55 @@ class NutDevice:
             nutUsername=username,
             nutPassword=password,
             resolvedUpsName=None,
+            detectedUpsName=str(d.get('knownUps', '')).strip() or None,
         )
 
 
 # ---------------------------------------------------------------------------
 
-def _resolveUpsName(device: NutDevice) -> str | None:
+def _selectUps(device: NutDevice, names: list[str]) -> str:
+    """
+    Onduleur retenu parmi ceux du serveur (auto-détection) :
+    - première détection : le premier ; les autres, s'il y en a, sont cités dans le log ;
+    - onduleur déjà connu : lui-même s'il est encore déclaré, sinon le seul onduleur du serveur (renommé ou remplacé).
+      S'il y en a plusieurs, aucun (exception, un seul avertissement) : une action pourrait partir vers le mauvais.
+    Même règle en mode SSH : Nut_free::upsFromList().
+    """
+    known = device.detectedUpsName
+    if known is None:
+        if len(names) > 1:
+            logging.info('[DAEMON][%s] %d UPS on the NUT server (%s): using %s; to choose another one, disable auto-detection and enter its name',
+                         device.name, len(names), ', '.join(names), names[0])
+        return names[0]
+    if known in names:
+        return known
+    if len(names) > 1:
+        reason = (f'UPS "{known}" is no longer on the NUT server, which declares {len(names)} UPS ({", ".join(names)}): '
+                  'disable auto-detection and enter the name of the right one')
+        if not device.upsChoiceNeeded:
+            device.upsChoiceNeeded = True
+            logging.warning('[DAEMON][%s] %s', device.name, reason)
+        raise PyNUTError(reason)
+    logging.warning('[DAEMON][%s] UPS "%s" is no longer on the NUT server: now using "%s"', device.name, known, names[0])
+    return names[0]
+
+
+def _actionUpsName(device: NutDevice) -> str:
+    """
+    Onduleur d'une action (instcmd, écriture d'une variable) : celui déjà connu, même après un échec de lecture. Une
+    action ne part jamais vers un autre onduleur ; c'est la lecture suivante qui en détecte un nouveau.
+    """
+    return device.resolvedUpsName or device.detectedUpsName or _resolveUpsName(device)
+
+
+def _resolveUpsName(device: NutDevice) -> str:
     """
     Retourne le nom UPS effectif pour ce device.
     Si déjà résolu (cache), retourne directement sans connexion.
-    Sinon appelle GetUPSList() via PyNUTClient et met en cache le résultat.
+    Sinon appelle GetUPSList() via PyNUTClient et met en cache le résultat (oublié après un échec de lecture, voir
+    _reportConnection).
+    Un nom détecté qui change est envoyé à Jeedom, qui l'affiche et le redonne au démon à son démarrage.
+    Lève une exception si le nom ne peut pas être obtenu (serveur injoignable, aucun onduleur retenu, voir _selectUps).
     """
     if device.resolvedUpsName:
         return device.resolvedUpsName
@@ -121,20 +167,41 @@ def _resolveUpsName(device: NutDevice) -> str | None:
         return device.resolvedUpsName
 
     # Auto-détection via LIST UPS
-    try:
-        upsList = _nutClient(device).GetUPSList()
-        if not upsList:
-            logging.warning('[DAEMON][%s] Aucun UPS trouvé sur %s:%d',
-                            device.name, device.host, device.port)
-            return None
-        first_key = next(iter(upsList))
-        upsName = first_key.decode('ascii') if isinstance(first_key, bytes) else first_key
-        device.resolvedUpsName = upsName
-        logging.debug('[DAEMON][%s] UPS auto-détecté et mis en cache : %s', device.name, upsName)
-        return device.resolvedUpsName
-    except Exception as e:
-        logging.error('[DAEMON][%s] _resolveUpsName() erreur :: %s', device.name, e)
-        return None
+    upsList = _nutClient(device).GetUPSList()
+    if not upsList:
+        raise PyNUTError('no UPS declared on the NUT server')
+    upsName = _selectUps(device, [_nutToStr(name) for name in upsList])
+    if upsName != device.detectedUpsName:
+        Comm.sendToJeedom.add_changes(f'upsDetected::{device.eqLogicId}', upsName)
+    device.resolvedUpsName = device.detectedUpsName = upsName
+    device.upsChoiceNeeded = False
+    logging.debug('[DAEMON][%s] UPS auto-detected and cached: %s', device.name, upsName)
+    return device.resolvedUpsName
+
+
+def _reportConnection(device: NutDevice, error: str | None) -> None:
+    """
+    État de la communication avec l'onduleur, après chaque lecture (surveillance du statut et relevé) : error vaut None
+    si la lecture a réussi, sinon son motif. Seuls les changements d'état sont journalisés (error à la perte, une seule
+    alerte ; info au retour) et envoyés à Jeedom (commande Connexion : OK ou KO). Après un échec, le nom auto-détecté
+    est oublié : il est détecté de nouveau à la lecture suivante (onduleur renommé ou remplacé).
+    """
+    ok = error is None
+    if not ok and device.autoDetect:
+        device.resolvedUpsName = None
+    with myConfig.connectionLock:
+        previous = device.connectionOk
+        device.connectionOk = ok
+    if previous == ok:
+        if not ok:
+            logging.debug('[DAEMON][%s] Communication with the UPS still lost :: %s', device.name, error)
+        return
+    if not ok:
+        logging.error('[DAEMON][%s] Communication with the UPS lost (%s:%d) :: %s',
+                      device.name, device.host, device.port, error)
+    elif previous is False:
+        logging.info('[DAEMON][%s] Communication with the UPS restored', device.name)
+    Comm.sendToJeedom.add_changes(f'update::{device.eqLogicId}', {'cnx': 'OK' if ok else 'KO'})
 
 
 def _recvLine(s: socket.socket) -> bytes:
@@ -150,50 +217,70 @@ def _recvLine(s: socket.socket) -> bytes:
 
 def _nutGetVar(host: str, port: int, upsName: str, varName: str,
                username: str | None = None, password: str | None = None,
-               timeout: float = 5.0) -> str | None:
+               timeout: float = 5.0) -> str:
     """
     Lecture directe d'une seule variable NUT via le protocole brut.
     Envoie : GET VAR <ups> <var>\n
     Attend  : VAR <ups> <var> "<value>"\n
     Supporte l'authentification upsd (USERNAME / PASSWORD) si les deux sont fournis.
     Beaucoup plus léger que PyNUTClient + LIST VAR (toutes les vars).
+    Lève une exception si le serveur est injoignable ou répond autre chose (ERR DATA-STALE, ERR UNKNOWN-UPS…).
     """
-    try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
-            if username and password:
-                sock.sendall(f'USERNAME {username}\n'.encode('ascii'))
-                _recvLine(sock)  # attend OK\n
-                sock.sendall(f'PASSWORD {password}\n'.encode('ascii'))
-                _recvLine(sock)  # attend OK\n
-            sock.sendall(f'GET VAR {upsName} {varName}\n'.encode('ascii'))
-            buf = _recvLine(sock)
-        line = buf.split(b'\n')[0].decode('ascii').strip()
-        # Réponse attendue : VAR <ups> <var> "<value>"
-        if line.startswith('VAR '):
-            parts = line.split('"')
-            return parts[1] if len(parts) >= 2 else None
-        logging.debug('[WATCHER] _nutGetVar() réponse inattendue : %s', line)
-        return None
-    except Exception as e:
-        logging.debug('[WATCHER] _nutGetVar() %s:%d %s=%s :: %s', host, port, upsName, varName, e)
-        return None
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        if username and password:
+            sock.sendall(f'USERNAME {username}\n'.encode('ascii'))
+            _recvLine(sock)  # attend OK\n
+            sock.sendall(f'PASSWORD {password}\n'.encode('ascii'))
+            _recvLine(sock)  # attend OK\n
+        sock.sendall(f'GET VAR {upsName} {varName}\n'.encode('ascii'))
+        buf = _recvLine(sock)
+    line = buf.split(b'\n')[0].decode('ascii', errors='replace').strip()
+    # Réponse attendue : VAR <ups> <var> "<value>"
+    parts = line.split('"')
+    if line.startswith('VAR ') and len(parts) >= 2:
+        return parts[1]
+    raise PyNUTError(line or 'connection closed by the NUT server')
+
+
+class SafePyNUTClient(PyNUTClient):
+    """
+    PyNUTClient dont la lecture s'arrête quand le serveur NUT ferme la connexion. La lecture de PyNUTClient 2.8.5
+    (__read_until) ne teste pas la fin de connexion : recv() renvoie alors b'' sans attendre, et la boucle tourne
+    sans fin (100 % d'un cœur, thread bloqué). Même lecture, avec ce test.
+    """
+
+    def _PyNUTClient__read_until(self, finished_reading_data: bytes) -> bytes:
+        data = self._PyNUTClient__recv_leftover
+        while True:
+            data_end_index = data.find(finished_reading_data)
+            if data_end_index != -1:
+                break
+            chunk = self._PyNUTClient__srv_handler.recv(50)
+            if not chunk:
+                raise PyNUTError('Connection closed by the NUT server')
+            data += chunk
+        data_end_index += len(finished_reading_data)
+        if data_end_index == len(data):
+            self._PyNUTClient__recv_leftover = b''
+        else:
+            self._PyNUTClient__recv_leftover = data[data_end_index:]
+            data = data[:data_end_index]
+        return data
 
 
 def _nutClient(device: NutDevice) -> PyNUTClient:
-    """Instancie un PyNUTClient avec les paramètres de connexion du device."""
-    return PyNUTClient(host=device.host, port=device.port,
-                       login=device.nutUsername, password=device.nutPassword)
+    """Instancie un client NUT (SafePyNUTClient) avec les paramètres de connexion du device."""
+    return SafePyNUTClient(host=device.host, port=device.port,
+                           login=device.nutUsername, password=device.nutPassword)
 
 
-def getUpsStatus(device: NutDevice) -> str | None:
+def getUpsStatus(device: NutDevice) -> str:
     """
     Lecture légère de ups.status uniquement via GET VAR (protocole brut).
     Utilisé par le StatusWatcher pour détecter les changements d'état.
-    Retourne la valeur brute (ex: 'OL', 'OB LB') ou None en cas d'erreur.
+    Retourne la valeur brute (ex: 'OL', 'OB LB') ; lève une exception si la lecture échoue.
     """
     upsName = _resolveUpsName(device)
-    if not upsName:
-        return None
     return _nutGetVar(device.host, device.port, upsName, 'ups.status',
                       username=device.nutUsername, password=device.nutPassword)
 
@@ -217,34 +304,26 @@ def _loadNutVars() -> dict[str, Any]:
             with open(Config.NUT_VARS_PATH, 'r', encoding='utf-8') as f:
                 data: dict[str, Any] = json.load(f)
         except Exception as e:
-            logging.error('[DAEMON][NUT_VARS] Impossible de charger nut_vars.json :: %s', e)
+            logging.error('[DAEMON][NUT_VARS] Cannot load nut_vars.json :: %s', e)
             data = {'vars': {}, 'instcmds': {}}
         Config.nutVarsCache = data
-        logging.info('[DAEMON][NUT_VARS] Catalogue chargé (%d vars, %d instcmds)',
+        logging.info('[DAEMON][NUT_VARS] Catalog loaded (%d vars, %d instcmds)',
                      len(data.get('vars', {})),
                      len(data.get('instcmds', {})))
         return data
 
 
-def queryDevice(device: NutDevice) -> dict[str, str] | None:
+def queryDevice(device: NutDevice) -> dict[str, str]:
     """
-    Interroge un serveur NUT et retourne {logicalId: valeur} ou None.
+    Interroge un serveur NUT et retourne {logicalId: valeur} ; lève une exception si la lecture échoue.
     Couvre TOUTES les variables retournées par l'UPS (statiques + dynamiques découvertes).
     Le logicalId est calculé directement : nut_var.replace('.', '_').
     Seules les valeurs brutes sont envoyées ; toute dérivation (_min, labels)
     est traitée côté PHP par le mécanisme derivedFrom (jeeNut_free.php).
     """
     upsName = _resolveUpsName(device)
-    if not upsName:
-        logging.warning('[DAEMON][%s] Nom UPS non résolu, poll ignoré', device.name)
-        return None
-
-    try:
-        allVarsRaw = _nutClient(device).GetUPSVars(upsName) or {}
-        allVars: dict[str, str] = {_nutToStr(k): _nutToStr(v) for k, v in allVarsRaw.items()}
-    except Exception as e:
-        logging.error('[DAEMON][%s] Erreur NUT %s:%d :: %s', device.name, device.host, device.port, e)
-        return None
+    allVarsRaw = _nutClient(device).GetUPSVars(upsName) or {}
+    allVars: dict[str, str] = {_nutToStr(k): _nutToStr(v) for k, v in allVarsRaw.items()}
 
     results: dict[str, str] = {}
     for nut_var, raw in allVars.items():
@@ -253,8 +332,19 @@ def queryDevice(device: NutDevice) -> dict[str, str] | None:
         results[logicalId] = value
         logging.debug('[DAEMON][%s] %s = %s', device.name, logicalId, value)
 
-    logging.info('[DAEMON][%s] %d valeur(s) collectées', device.name, len(results))
+    logging.info('[DAEMON][%s] %d value(s) collected', device.name, len(results))
     return results
+
+
+def _reportActionFailure(device: NutDevice, action: str, error: Exception) -> None:
+    """
+    Action refusée par le serveur NUT ou en échec : journalisée, et renvoyée à Jeedom avec son motif. Le plugin en fait
+    une erreur et la valeur de « Retour Commande » (jeeNut_free.php).
+    """
+    logging.error('[DAEMON][%s] %s failed: %s', device.name, action, error)
+    Comm.sendToJeedom.send_change_immediate({
+        'actionFailed': {device.eqLogicId: {'action': action, 'reason': str(error)}}
+    })
 
 
 def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
@@ -262,18 +352,13 @@ def runInstCmd(device: NutDevice, nutInstCmd: str) -> None:
     Exécute une commande instcmd NUT (beeper.disable, test.battery.start.quick, etc.)
     via PyNUTClient.RunUPSCommand, puis renvoie le résultat à Jeedom via le callback.
     """
-    upsName = _resolveUpsName(device)
-    if not upsName:
-        result = f'{nutInstCmd} → ERR: nom UPS non résolu'
-        logging.error('[DAEMON][%s] runInstCmd() %s :: UPS non résolu', device.name, nutInstCmd)
-    else:
-        try:
-            _nutClient(device).RunUPSCommand(upsName, nutInstCmd)
-            result = f'{nutInstCmd} → OK'
-            logging.info('[DAEMON][%s] runInstCmd() %s :: OK', device.name, nutInstCmd)
-        except Exception as e:
-            result = f'{nutInstCmd} → ERR: {e}'
-            logging.error('[DAEMON][%s] runInstCmd() %s :: %s', device.name, nutInstCmd, e)
+    try:
+        _nutClient(device).RunUPSCommand(_actionUpsName(device), nutInstCmd)
+        result = f'{nutInstCmd} → OK'
+        logging.info('[DAEMON][%s] runInstCmd() %s :: OK', device.name, nutInstCmd)
+    except Exception as e:
+        _reportActionFailure(device, nutInstCmd, e)
+        return
     # Renvoi du résultat à Jeedom (commande cmd_result) via le callback standard
     Comm.sendToJeedom.send_change_immediate({
         'update': {device.eqLogicId: {'cmd_result': result}}
@@ -302,19 +387,12 @@ def runDiscoverAll(device: NutDevice) -> None:
       }
     }
     """
-    upsName = _resolveUpsName(device)
-    if not upsName:
-        logging.error('[DAEMON][%s] runDiscoverAll() :: UPS non résolu', device.name)
-        Comm.sendToJeedom.send_change_immediate({
-            'discover_result': {device.eqLogicId: {'error': 'UPS non résolu'}}
-        })
-        return
-
     try:
+        upsName = _resolveUpsName(device)
         raw_all = _nutClient(device).GetUPSVars(upsName) or {}
         all_vars: dict[str, str] = {_nutToStr(k): _nutToStr(v) for k, v in raw_all.items()}
     except Exception as e:
-        logging.error('[DAEMON][%s] runDiscoverAll() :: erreur GetUPSVars :: %s', device.name, e)
+        logging.error('[DAEMON][%s] runDiscoverAll() :: GetUPSVars error :: %s', device.name, e)
         Comm.sendToJeedom.send_change_immediate({
             'discover_result': {device.eqLogicId: {'error': str(e)}}
         })
@@ -327,14 +405,14 @@ def runDiscoverAll(device: NutDevice) -> None:
         raw_rw = _nutClient(device).GetRWVars(upsName) or {}
         rw_keys: set[str] = {_nutToStr(k) for k in raw_rw.keys()}
     except Exception as e:
-        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetRWVars non supporté :: %s', device.name, e)
+        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetRWVars not supported :: %s', device.name, e)
         rw_keys = set()
 
     try:
         raw_cmds = _nutClient(device).GetUPSCommands(upsName) or {}
         cmds_list: list[str] = sorted(_nutToStr(k) for k in raw_cmds.keys())
     except Exception as e:
-        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetUPSCommands non supporté :: %s', device.name, e)
+        logging.warning('[DAEMON][%s] runDiscoverAll() :: GetUPSCommands not supported :: %s', device.name, e)
         cmds_list = []
 
     catalog = _loadNutVars()
@@ -403,28 +481,19 @@ def runSetRwVar(device: NutDevice, nutRwVar: str, value: str) -> None:
     Met aussi à jour la commande info <logicalId> avec la nouvelle valeur brute ;
     toute dérivation (_min) est traitée côté PHP via derivedFrom (jeeNut_free.php).
     """
-    upsName = _resolveUpsName(device)
-    if not upsName:
-        result = f'{nutRwVar} → ERR: nom UPS non résolu'
-        logging.error('[DAEMON][%s] runSetRwVar() %s :: UPS non résolu', device.name, nutRwVar)
-    else:
-        try:
-            _nutClient(device).SetRWVar(upsName, nutRwVar, value)
-            result = f'{nutRwVar} → OK ({value})'
-            logging.info('[DAEMON][%s] runSetRwVar() %s = %s :: OK', device.name, nutRwVar, value)
-            # Mettre à jour la commande info correspondante avec la nouvelle valeur
-            mapped_id = nutRwVar.replace('.', '_')
-            # Envoi valeur brute + cmd_result ; dérivation (_min…) assurée par PHP via derivedFrom
-            Comm.sendToJeedom.send_change_immediate({
-                'update': {device.eqLogicId: {mapped_id: value, 'cmd_result': result}}
-            })
-            return
-        except Exception as e:
-            result = f'{nutRwVar} → ERR: {e}'
-            logging.error('[DAEMON][%s] runSetRwVar() %s :: %s', device.name, nutRwVar, e)
-    Comm.sendToJeedom.send_change_immediate({
-        'update': {device.eqLogicId: {'cmd_result': result}}
-    })
+    try:
+        _nutClient(device).SetRWVar(_actionUpsName(device), nutRwVar, value)
+        result = f'{nutRwVar} → OK ({value})'
+        logging.info('[DAEMON][%s] runSetRwVar() %s = %s :: OK', device.name, nutRwVar, value)
+        # Mettre à jour la commande info correspondante avec la nouvelle valeur
+        mapped_id = nutRwVar.replace('.', '_')
+        # Envoi valeur brute + cmd_result ; dérivation (_min…) assurée par PHP via derivedFrom
+        Comm.sendToJeedom.send_change_immediate({
+            'update': {device.eqLogicId: {mapped_id: value, 'cmd_result': result}}
+        })
+        return
+    except Exception as e:
+        _reportActionFailure(device, nutRwVar, e)
 
 
 # ---------------------------------------------------------------------------
@@ -436,35 +505,39 @@ class Loops:
     def eventsFromJeedom(cycle=0.5):
         while not myConfig.IS_ENDING:
             if not JEEDOM_SOCKET_MESSAGE.empty():
-                logging.debug('[DAEMON][SOCKET] Message reçu')
+                logging.debug('[DAEMON][SOCKET] Message received')
 
                 try:
                     message = json.loads(JEEDOM_SOCKET_MESSAGE.get().decode('utf-8'))
                 except Exception as e:
-                    logging.error('[DAEMON][SOCKET] Erreur décodage JSON :: %s', e)
+                    logging.error('[DAEMON][SOCKET] JSON decoding error :: %s', e)
                     time.sleep(cycle)
                     continue
 
-                if message.get('apikey') != myConfig.apiKey:
-                    logging.error('[DAEMON][SOCKET] API key invalide, message ignoré')
+                # Octets : avec du texte, compare_digest lève une erreur sur un caractère accentué au lieu de refuser
+                if not isinstance(message, dict) or not secrets.compare_digest(str(message.get('apikey', '')).encode(), myConfig.apiKey.encode()):
+                    logging.error('[DAEMON][SOCKET] Invalid API key, message ignored')
                     time.sleep(cycle)
                     continue
 
                 try:
                     action = message.get('action', '')
-                    logging.info('[DAEMON][SOCKET] Action reçue : %s', action)
+                    logging.info('[DAEMON][SOCKET] Action received: %s', action)
 
-                    if action == 'update_devices':
+                    if action == 'set_devices':
+                        devices: dict[str, NutDevice] = {}
+                        for data in message.get('devices', []):
+                            try:
+                                device = NutDevice.from_dict(data)
+                                devices[device.eqLogicId] = device
+                            except Exception as e:
+                                logging.error('[DAEMON][%s] Device ignored :: %s', data.get('eqName'), e)
                         Loops._stopAllWatchers()
                         with myConfig.devicesLock:
-                            myConfig.devices = {}
-                            for d in message.get('devices', []):
-                                dev = NutDevice.from_dict(d)
-                                myConfig.devices[dev.eqLogicId] = dev
-                            devices_snapshot = dict(myConfig.devices)
-                        for dev in devices_snapshot.values():
-                            Loops._startWatcher(dev)
-                        logging.info('[DAEMON] Liste mise à jour : %d équipement(s)', len(devices_snapshot))
+                            myConfig.devices = devices
+                        for device in list(devices.values()):
+                            Loops._startWatcher(device)
+                        logging.info('[DAEMON] List updated: %d device(s)', len(devices))
 
                     elif action == 'add_device':
                         device_data = message.get('device')
@@ -473,7 +546,7 @@ class Loops:
                             with myConfig.devicesLock:
                                 myConfig.devices[device.eqLogicId] = device
                             Loops._startWatcher(device)
-                            logging.info('[DAEMON] Équipement ajouté/mis à jour : %s (id=%s) host=%s:%d',
+                            logging.info('[DAEMON] Device added/updated: %s (id=%s) host=%s:%d',
                                          device.name, device.eqLogicId, device.host, device.port)
 
                     elif action == 'remove_device':
@@ -481,7 +554,7 @@ class Loops:
                         Loops._stopWatcher(eqLogicId)
                         with myConfig.devicesLock:
                             myConfig.devices.pop(eqLogicId, None)
-                        logging.info('[DAEMON] Équipement retiré : %s', eqLogicId)
+                        logging.info('[DAEMON] Device removed: %s', eqLogicId)
 
                     elif action == 'query_now':
                         eqLogicId = str(message.get('eqLogicId', ''))
@@ -490,7 +563,7 @@ class Loops:
                         if device:
                             threading.Thread(target=Loops._pollDevice, args=(device,), daemon=True).start()
                         else:
-                            logging.warning('[DAEMON][SOCKET] query_now : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] query_now: unknown device %s', eqLogicId)
 
                     elif action == 'instcmd':
                         eqLogicId = str(message.get('eqLogicId', ''))
@@ -498,9 +571,9 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] instcmd : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] instcmd: unknown device %s', eqLogicId)
                         elif not nutInstCmd:
-                            logging.warning('[DAEMON][SOCKET] instcmd : nutInstCmd vide')
+                            logging.warning('[DAEMON][SOCKET] instcmd: empty nutInstCmd')
                         else:
                             threading.Thread(
                                 target=runInstCmd, args=(device, nutInstCmd), daemon=True
@@ -511,7 +584,7 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] discover_all : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] discover_all: unknown device %s', eqLogicId)
                         else:
                             threading.Thread(
                                 target=runDiscoverAll, args=(device,), daemon=True
@@ -524,42 +597,42 @@ class Loops:
                         with myConfig.devicesLock:
                             device = myConfig.devices.get(eqLogicId)
                         if not device:
-                            logging.warning('[DAEMON][SOCKET] setrwvar : équipement %s inconnu', eqLogicId)
+                            logging.warning('[DAEMON][SOCKET] setrwvar: unknown device %s', eqLogicId)
                         elif not nutRwVar:
-                            logging.warning('[DAEMON][SOCKET] setrwvar : nutRwVar vide')
+                            logging.warning('[DAEMON][SOCKET] setrwvar: empty nutRwVar')
                         else:
                             threading.Thread(
                                 target=runSetRwVar, args=(device, nutRwVar, value), daemon=True
                             ).start()
 
                     elif action == 'shutdown':
-                        logging.info('[DAEMON] Arrêt demandé via socket')
+                        logging.info('[DAEMON] Stop requested via socket')
                         shutdown()
 
                     else:
-                        logging.warning('[DAEMON][SOCKET] Action inconnue : %s', action)
+                        logging.warning('[DAEMON][SOCKET] Unknown action: %s', action)
 
                 except Exception as e:
-                    logging.error('[DAEMON][SOCKET] Erreur traitement message :: %s', e)
+                    logging.error('[DAEMON][SOCKET] Message processing error :: %s', e)
 
             time.sleep(cycle)
 
     # *** Boucle principale ***
     @staticmethod
     def mainLoop(cycle=0.5):
-        my_jeedom_socket.open()
-        logging.info('[DAEMON][MAINLOOP] Démarrage MainLoop')
+        logging.info('[DAEMON][MAINLOOP] MainLoop start')
 
         # Thread pour les events venant de Jeedom
         threading.Thread(target=Loops.eventsFromJeedom, args=(myConfig.cycleEvent,), daemon=True).start()
 
         # Informer Jeedom que le daemon est démarré
         Comm.sendToJeedom.send_change_immediate({'daemonStarted': '1'})
-        logging.info('[DAEMON][MAINLOOP] daemonStarted envoyé à Jeedom')
+        logging.info('[DAEMON][MAINLOOP] daemonStarted sent to Jeedom')
 
-        lastPoll = 0.0
+        # Horloge monotone : un recul de l'heure système (synchronisation NTP) ne suspend ni relevé ni heartbeat
+        lastPoll: float | None = None
         while not myConfig.IS_ENDING:
-            currentTime = int(time.time())
+            currentTime = time.monotonic()
 
             # Heartbeat
             if (myConfig.heartbeatLastTime + myConfig.heartbeatFrequency) <= currentTime:
@@ -567,7 +640,8 @@ class Loops:
                 Comm.sendToJeedom.send_change_immediate({'heartbeat': '1'})
                 myConfig.heartbeatLastTime = currentTime
 
-            if currentTime - lastPoll >= myConfig.cyclePolling:
+            # Premier relevé tout de suite, puis tous les cyclePolling
+            if lastPoll is None or currentTime - lastPoll >= myConfig.cyclePolling:
                 lastPoll = currentTime
                 with myConfig.devicesLock:
                     devices = dict(myConfig.devices)
@@ -577,38 +651,44 @@ class Loops:
                             target=Loops._pollDevice, args=(device,), daemon=True
                         ).start()
                 else:
-                    logging.debug('[DAEMON] Aucun équipement enregistré, polling ignoré')
+                    logging.debug('[DAEMON] No device registered, polling skipped')
             time.sleep(cycle)
 
-        logging.info('[DAEMON][MAINLOOP] MainLoop terminée')
+        logging.info('[DAEMON][MAINLOOP] MainLoop ended')
 
     # *** StatusWatcher — surveillance ups.status par équipement (upsmon-style) ***
     @staticmethod
     def statusWatcher(device: NutDevice, stop_event: threading.Event) -> None:
         """
         Thread par équipement. Surveille ups.status toutes les cycleWatcher secondes.
-        Sur changement détecté → déclenche un poll complet immédiat.
+        Première lecture, puis chaque changement détecté → poll complet immédiat (la première lecture ne se fie pas à
+        un statut laissé par une surveillance précédente : valeurs à jour dès l'ajout ou le redémarrage).
         Cycle adaptatif : cycleWatcherAlert (2s) si OB, cycleWatcher (5s) sinon.
         """
-        logging.info('[WATCHER][%s] Démarrage surveillance statut (cycle=%ss / alert=%ss)',
+        logging.info('[WATCHER][%s] Status watcher start (cycle=%ss / alert=%ss)',
                      device.name, myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
         current_cycle = myConfig.cycleWatcher
         first_poll = True
 
         while not stop_event.is_set() and not myConfig.IS_ENDING:
-            status = getUpsStatus(device)
+            try:
+                status: str | None = getUpsStatus(device)
+                _reportConnection(device, None)
+            except Exception as e:
+                status = None
+                _reportConnection(device, str(e))
 
             if status is not None:
                 last = myConfig.deviceLastStatus.get(device.eqLogicId, '')
-                if status != last:
+                if first_poll or status != last:
                     if first_poll:
-                        logging.info('[WATCHER][%s] Statut initial : %s', device.name, status)
+                        logging.info('[WATCHER][%s] Initial status: %s', device.name, status)
                     else:
-                        logging.info('[WATCHER][%s] Changement statut : \'%s\' → \'%s\'',
+                        logging.info('[WATCHER][%s] Status change: \'%s\' → \'%s\'',
                                      device.name, last, status)
-                        threading.Thread(
-                            target=Loops._pollDevice, args=(device,), daemon=True
-                        ).start()
+                    threading.Thread(
+                        target=Loops._pollDevice, args=(device,), daemon=True
+                    ).start()
                     myConfig.deviceLastStatus[device.eqLogicId] = status
                     first_poll = False
 
@@ -619,7 +699,7 @@ class Loops:
 
             stop_event.wait(current_cycle)
 
-        logging.info('[WATCHER][%s] Arrêt surveillance statut', device.name)
+        logging.info('[WATCHER][%s] Status watcher stop', device.name)
 
     @staticmethod
     def _startWatcher(device: NutDevice) -> None:
@@ -651,132 +731,177 @@ class Loops:
     # *** Polling d'un équipement ***
     @staticmethod
     def _pollDevice(device: NutDevice) -> None:
-        logging.debug('[DAEMON][%s] Interrogation NUT %s:%d', device.name, device.host, device.port)
-        results = queryDevice(device)
-        if results is not None:
-            Comm.sendToJeedom.add_changes(f'update::{device.eqLogicId}', results)
-            logging.info('[DAEMON][%s] Envoi de %d valeur(s) vers Jeedom', device.name, len(results))
-        else:
-            logging.warning('[DAEMON][%s] Aucune donnée retournée (erreur connexion)', device.name)
+        logging.debug('[DAEMON][%s] NUT query %s:%d', device.name, device.host, device.port)
+        try:
+            results = queryDevice(device)
+        except Exception as e:
+            _reportConnection(device, str(e))
+            return
+        _reportConnection(device, None)
+        Comm.sendToJeedom.add_changes(f'update::{device.eqLogicId}', results)
+        logging.info('[DAEMON][%s] Sending %d value(s) to Jeedom', device.name, len(results))
 
 
 # ---------------------------------------------------------------------------
-# Bootstrap du daemon — instanciation, gestionnaires de signaux, parsing des
-# arguments CLI et bloc d'exécution principal
+# Démarrage et arrêt du démon
 # ---------------------------------------------------------------------------
 
 myConfig = Config()
 
+# Socket d'écoute des ordres de Jeedom (créé par main, fermé par shutdown)
+my_jeedom_socket: Any = None
+
 
 def handler(signum=None, frame=None):
-    logging.info('[DAEMON] Signal %s reçu, arrêt en cours...', signum)
+    logging.info('[DAEMON] Signal %s received, stopping...', signum)
     shutdown()
 
 
-def shutdown():
-    logging.info('[DAEMON] Shutdown :: Début arrêt...')
+def shutdown(exitCode: int = 0) -> None:
+    """
+    Arrête le démon, depuis n'importe quel thread : chaque étape a son propre try (l'échec de l'une n'empêche pas les
+    suivantes), puis os._exit, qui termine le processus aussitôt, sans attendre les threads en cours (envois vers Jeedom
+    jusqu'à 120 s, alors que deamon_stop n'accorde que 3 s avant SIGKILL). sys.exit n'arrêterait que le thread appelant.
+    """
+    logging.info('[DAEMON] Shutdown :: Start...')
     myConfig.IS_ENDING = True
-    Loops._stopAllWatchers()
+    try:
+        Loops._stopAllWatchers()
+    except Exception as e:
+        logging.error('[DAEMON] Shutdown :: Watcher stop error :: %s', e)
     try:
         if my_jeedom_socket is not None:
             my_jeedom_socket.close()
-            logging.info('[DAEMON] Shutdown :: Socket fermé')
+            logging.info('[DAEMON] Shutdown :: Socket closed')
     except Exception as e:
-        logging.error('[DAEMON] Shutdown :: Erreur fermeture socket :: %s', e)
-    logging.debug('[DAEMON] Shutdown :: Suppression PID :: %s', myConfig.pidFile)
+        logging.error('[DAEMON] Shutdown :: Socket close error :: %s', e)
+    logging.debug('[DAEMON] Shutdown :: Removing PID :: %s', myConfig.pidFile)
     try:
-        if myConfig.pidFile:
+        # Fichier d'un autre démon (démarrage refusé, port déjà pris) : laissé, sinon Jeedom croirait l'autre arrêté
+        if myConfig.pidFile and Path(myConfig.pidFile).read_text(encoding='ascii').strip() == str(os.getpid()):
             Path(myConfig.pidFile).unlink()
-            logging.debug('[DAEMON] Shutdown :: PID supprimé')
+            logging.debug('[DAEMON] Shutdown :: PID removed')
     except FileNotFoundError:
-        logging.debug('[DAEMON] Shutdown :: PID déjà absent')
+        logging.debug('[DAEMON] Shutdown :: PID already absent')
     except Exception as e:
-        logging.error('[DAEMON] Shutdown :: Erreur suppression PID :: %s', e)
-    logging.info('[DAEMON] Shutdown :: Arrêt complet')
-    sys.exit(0)
+        logging.error('[DAEMON] Shutdown :: PID removal error :: %s', e)
+    logging.info('[DAEMON] Shutdown :: Stopped (code %d)', exitCode)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(exitCode)
 
 
-parser = argparse.ArgumentParser(description='Démon NUT Free - Connexion TCP directe vers serveurs NUT')
-parser.add_argument('--socketport',    help="Port d'écoute socket TCP",                             type=str)
-parser.add_argument('--callback',      help='URL callback Jeedom (jeeNut_free.php)',                type=str)
-parser.add_argument('--apikey',        help='Clé API Jeedom',                                       type=str)
-parser.add_argument('--cyclepolling',  help='Intervalle de polling en secondes',                    type=str)
-parser.add_argument('--cyclewatcher',  help='Intervalle du status watcher en secondes (défaut: 5)', type=str)
-parser.add_argument('--cyclefactor',   help='Facteur multiplicateur des cycles internes',           type=str)
-parser.add_argument('--loglevel',      help='Niveau de log (debug/info/warning/error)',             type=str)
-parser.add_argument('--pluginversion', help='Version du plugin',                                    type=str)
-parser.add_argument('--pid',           help='Chemin du fichier PID',                                type=str)
+def logUncaughtException(excType, excValue, excTraceback):
+    """Journalise une exception non interceptée via logging (format habituel, secrets masqués) au lieu de l'écrire brute
+    sur la sortie d'erreur."""
+    if issubclass(excType, KeyboardInterrupt):
+        sys.__excepthook__(excType, excValue, excTraceback)
+        return
+    logging.critical('[DAEMON] Uncaught exception', exc_info=(excType, excValue, excTraceback))
 
-args = parser.parse_args()
 
-if args.socketport:
-    myConfig.socketPort = int(args.socketport)
-if args.callback:
-    myConfig.callBack = args.callback
-if args.apikey:
-    myConfig.apiKey = args.apikey
-if args.cyclepolling:
-    myConfig.cyclePolling = float(args.cyclepolling)
-if args.cyclewatcher:
-    myConfig.cycleWatcher = float(args.cyclewatcher)
-if args.cyclefactor:
-    myConfig.cycleFactor = float(args.cyclefactor)
-if args.loglevel:
-    myConfig.logLevel = args.loglevel
-if args.pluginversion:
-    myConfig.pluginVersion = args.pluginversion
-if args.pid:
-    myConfig.pidFile = args.pid
+def logUncaughtThreadException(args):
+    """Équivalent de logUncaughtException pour les exceptions non interceptées d'un thread."""
+    if args.exc_type is SystemExit:
+        return
+    logging.error('[DAEMON] Uncaught exception in thread %s', args.thread.name if args.thread else '?',
+                  exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
 
-jeedom_utils.set_log_level(myConfig.logLevel)
 
-# Application du cycleFactor sur les cycles internes
-if myConfig.cycleFactor == 0:
-    myConfig.cycleMain = 2.0
-    myConfig.cycleComm = 1.0
-    myConfig.cycleEvent = 1.0
-    logging.warning('[DAEMON] CycleFactor=0 => cycles internes réinitialisés aux valeurs par défaut')
-elif myConfig.cycleFactor < 0.5:
-    myConfig.cycleMain = max(0.1, myConfig.cycleMain * myConfig.cycleFactor)
-    myConfig.cycleComm = max(0.1, myConfig.cycleComm * myConfig.cycleFactor)
-    myConfig.cycleEvent = max(0.1, myConfig.cycleEvent * myConfig.cycleFactor)
-    logging.warning('[DAEMON] CycleFactor < 0.5 => cycles internes réduits')
-else:
-    myConfig.cycleMain = myConfig.cycleMain * myConfig.cycleFactor
-    myConfig.cycleComm = myConfig.cycleComm * myConfig.cycleFactor
-    myConfig.cycleEvent = myConfig.cycleEvent * myConfig.cycleFactor
+def main() -> None:
+    """ Démarrage du démon : arguments, logs, socket des ordres, puis boucle principale. Appelé seulement quand le
+    fichier est lancé par Jeedom (python3 nutfreed.py ...) : un import (tests) ne démarre pas le démon """
+    global my_jeedom_socket
 
-logging.info('[DAEMON] ==========================================')
-logging.info('[DAEMON] Démarrage Démon NUT Free')
-logging.info('[DAEMON] Plugin Version : %s', myConfig.pluginVersion)
-logging.info('[DAEMON] Python Version : %s', sys.version)
-logging.info('[DAEMON] Log level      : %s', myConfig.logLevel)
-logging.info('[DAEMON] Socket port    : %d', myConfig.socketPort)
-logging.info('[DAEMON] CyclePolling   : %ss', myConfig.cyclePolling)
-logging.info('[DAEMON] CycleWatcher   : %ss (alert: %ss)', myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
-logging.info('[DAEMON] CycleFactor    : %s', myConfig.cycleFactor)
-logging.info('[DAEMON] CycleMain      : %s', myConfig.cycleMain)
-logging.info('[DAEMON] CycleComm      : %s', myConfig.cycleComm)
-logging.info('[DAEMON] CycleEvent     : %s', myConfig.cycleEvent)
-logging.info('[DAEMON] Callback       : %s', myConfig.callBack)
-logging.info('[DAEMON] PID file       : %s', myConfig.pidFile)
+    parser = argparse.ArgumentParser(description='Démon NUT Free - Connexion TCP directe vers serveurs NUT')
+    parser.add_argument('--socketport',    help="Port d'écoute socket TCP",                             type=str)
+    parser.add_argument('--callback',      help='URL callback Jeedom (jeeNut_free.php)',                type=str)
+    parser.add_argument('--apikey',        help='Clé API Jeedom',                                       type=str)
+    parser.add_argument('--cyclepolling',  help='Intervalle de polling en secondes',                    type=str)
+    parser.add_argument('--cyclewatcher',  help='Intervalle du status watcher en secondes (défaut: 5)', type=str)
+    parser.add_argument('--cyclefactor',   help='Facteur multiplicateur des cycles internes',           type=str)
+    parser.add_argument('--loglevel',      help='Niveau de log (debug/info/warning/error)',             type=str)
+    parser.add_argument('--pluginversion', help='Version du plugin',                                    type=str)
+    parser.add_argument('--pid',           help='Chemin du fichier PID',                                type=str)
+    args = parser.parse_args()
 
-signal.signal(signal.SIGTERM, handler)
-signal.signal(signal.SIGINT, handler)
+    if args.socketport:
+        myConfig.socketPort = int(args.socketport)
+    if args.callback:
+        myConfig.callBack = args.callback
+    if args.apikey:
+        myConfig.apiKey = args.apikey
+    if args.cyclepolling:
+        myConfig.cyclePolling = boundedCycle(args.cyclepolling, 60.0, 10.0)
+    if args.cyclewatcher:
+        myConfig.cycleWatcher = boundedCycle(args.cyclewatcher, 5.0, 1.0)
+    if args.cyclefactor:
+        myConfig.cycleFactor = float(args.cyclefactor)
+    if args.loglevel:
+        myConfig.logLevel = args.loglevel
+    if args.pluginversion:
+        myConfig.pluginVersion = args.pluginversion
+    if args.pid:
+        myConfig.pidFile = args.pid
 
-my_jeedom_socket: Any = None
+    # Masquage des secrets installé avant toute ligne de log (clé API masquée aussi par sa valeur)
+    jeedom_utils.set_log_level(myConfig.logLevel, secrets=[myConfig.apiKey])
+    # Exceptions non interceptées (thread principal et threads) : via logging, pour passer par le masquage des secrets
+    sys.excepthook = logUncaughtException
+    threading.excepthook = logUncaughtThreadException
 
-try:
-    if myConfig.pidFile:
-        jeedom_utils.write_pid(myConfig.pidFile)
-        logging.info('[DAEMON] PID écrit dans %s', myConfig.pidFile)
+    # Application du cycleFactor sur les cycles internes
+    if myConfig.cycleFactor == 0:
+        myConfig.cycleMain = 2.0
+        myConfig.cycleComm = 1.0
+        myConfig.cycleEvent = 1.0
+        logging.warning('[DAEMON] CycleFactor=0 => internal cycles reset to defaults')
+    elif myConfig.cycleFactor < 0.5:
+        myConfig.cycleMain = max(0.1, myConfig.cycleMain * myConfig.cycleFactor)
+        myConfig.cycleComm = max(0.1, myConfig.cycleComm * myConfig.cycleFactor)
+        myConfig.cycleEvent = max(0.1, myConfig.cycleEvent * myConfig.cycleFactor)
+        logging.warning('[DAEMON] CycleFactor < 0.5 => internal cycles reduced')
+    else:
+        myConfig.cycleMain = myConfig.cycleMain * myConfig.cycleFactor
+        myConfig.cycleComm = myConfig.cycleComm * myConfig.cycleFactor
+        myConfig.cycleEvent = myConfig.cycleEvent * myConfig.cycleFactor
 
-    Comm.sendToJeedom = jeedom_com(apikey=myConfig.apiKey, url=myConfig.callBack, cycle=myConfig.cycleComm)
+    logging.info('[DAEMON] ==========================================')
+    logging.info('[DAEMON] NUT Free daemon start')
+    logging.info('[DAEMON] Plugin Version : %s', myConfig.pluginVersion)
+    logging.info('[DAEMON] Python Version : %s', sys.version)
+    logging.info('[DAEMON] Log level      : %s', myConfig.logLevel)
+    logging.info('[DAEMON] Socket port    : %d', myConfig.socketPort)
+    logging.info('[DAEMON] CyclePolling   : %ss', myConfig.cyclePolling)
+    logging.info('[DAEMON] CycleWatcher   : %ss (alert: %ss)', myConfig.cycleWatcher, myConfig.cycleWatcherAlert)
+    logging.info('[DAEMON] CycleFactor    : %s', myConfig.cycleFactor)
+    logging.info('[DAEMON] CycleMain      : %s', myConfig.cycleMain)
+    logging.info('[DAEMON] CycleComm      : %s', myConfig.cycleComm)
+    logging.info('[DAEMON] CycleEvent     : %s', myConfig.cycleEvent)
+    logging.info('[DAEMON] Callback       : %s', myConfig.callBack)
+    logging.info('[DAEMON] PID file       : %s', myConfig.pidFile)
 
-    my_jeedom_socket = jeedom_socket(address=myConfig.socketHost, port=myConfig.socketPort)
+    signal.signal(signal.SIGTERM, handler)
+    signal.signal(signal.SIGINT, handler)
 
-    Loops.mainLoop(myConfig.cycleMain)
-
-except Exception as e:
-    logging.error('[DAEMON] Erreur fatale :: %s', e)
+    try:
+        Comm.sendToJeedom = jeedom_com(apikey=myConfig.apiKey, url=myConfig.callBack, cycle=myConfig.cycleComm)
+        # Port d'écoute ouvert avant le fichier PID : un port déjà pris arrête le démon sans qu'il soit annoncé démarré
+        my_jeedom_socket = jeedom_socket(address=myConfig.socketHost, port=myConfig.socketPort)
+        my_jeedom_socket.open()
+        # Sans réponse de Jeedom, aucune valeur ne lui parviendrait
+        if not Comm.sendToJeedom.test():
+            shutdown(1)
+        if myConfig.pidFile:
+            jeedom_utils.write_pid(myConfig.pidFile)
+            logging.info('[DAEMON] PID written to %s', myConfig.pidFile)
+        Loops.mainLoop(myConfig.cycleMain)
+    except Exception as e:
+        logging.error('[DAEMON] Fatal error :: %s', e)
+        logging.debug(traceback.format_exc())
+        shutdown(1)
     shutdown()
+
+
+if __name__ == '__main__':
+    main()

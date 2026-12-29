@@ -17,8 +17,9 @@
 import json
 import logging
 import os
-import socketserver
+import re
 import time
+import traceback
 import unicodedata
 from collections.abc import Mapping
 from queue import Queue
@@ -86,8 +87,9 @@ class jeedom_com:
         for i in range(self._retry):
             try:
                 r = requests.post(
-                    self._url + "?apikey=" + self._apikey,
+                    self._url,
                     json=change,
+                    headers={"X-Api-Key": self._apikey},
                     timeout=(0.5, 120),
                     verify=False,
                 )
@@ -124,7 +126,7 @@ class jeedom_com:
 
     def test(self):
         try:
-            response = requests.get(self._url + "?apikey=" + self._apikey, verify=False)
+            response = requests.post(self._url, json={"test": 1}, headers={"X-Api-Key": self._apikey}, timeout=10, verify=False)
             if response.status_code != requests.codes.ok:
                 logging.error(
                     '[DAEMON][COM][TEST] Callback error "%s" :: %s. Please check your network configuration page',
@@ -138,6 +140,66 @@ class jeedom_com:
                 error,
             )
             return False
+        return True
+
+
+SECRET_MASK = "sEcReT"
+
+# Règles de masquage des secrets, miroir de Nut_free::maskSecrets côté PHP : toute nouvelle donnée sensible est ajoutée
+# des deux côtés, plutôt que masquée au cas par cas.
+_SECRET_RULES = [
+    # Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des mots-clés)
+    (re.compile(r'''(\b[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/?#"'@:\\]+:[^\s/?#"']*@''', re.IGNORECASE), r"\1uSeR:" + SECRET_MASK + "@"),
+    (re.compile(r'''(\b[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/?#"':\\]+@''', re.IGNORECASE), r"\1uSeR@"),
+    (re.compile(r'''(\bbearer\s+)[^\s"']+''', re.IGNORECASE), r"\1" + SECRET_MASK),
+    # Argument de la ligne de commande du démon
+    (re.compile(r"(--apikey\s+)\S+"), r"\1" + SECRET_MASK),
+    # Clé API, mot de passe et identifiants NUT dans un message (JSON, dict Python, paramètre d'URL) : une valeur entre
+    # guillemets est masquée jusqu'au guillemet fermant (espaces et ponctuation compris), une valeur sans guillemets
+    # jusqu'au premier séparateur. « => » n'est pas un « = » et « [clé:…] » n'est pas « clé: » (code, affichage de tableau)
+    (re.compile(r'''(?<!\[)(["']?\b(?:apikey|api_key|token|access_token|refresh_token|password|passwd|pass|pwd|nutPassword|nutUsername)\b["']?\s*(?::|=(?!>))\s*)("(?:[^"\\]|\\.)+"|'(?:[^'\\]|\\.)+'|[^"'&\s,}]+)''', re.IGNORECASE),
+     lambda match: match.group(1) + (match.group(2)[0] + SECRET_MASK + match.group(2)[0] if match.group(2)[0] in '"\'' else SECRET_MASK)),
+]
+
+
+def maskSecrets(text: str, secrets: tuple[str, ...] = ()) -> str:
+    """Texte avec les secrets masqués : d'abord les secrets connus, par valeur (quel que soit le texte qui les entoure),
+    puis par motif (clé API, mots de passe et identifiants NUT, identifiants d'URL)"""
+    for secret in secrets:
+        text = text.replace(secret, SECRET_MASK)
+    for pattern, repl in _SECRET_RULES:
+        text = pattern.sub(repl, text)
+    return text
+
+
+class SecretMaskFilter(logging.Filter):
+    """Masque, avec maskSecrets(), les secrets pouvant apparaître dans les logs du démon ou de bibliothèques tierces
+    (requests, PyNUT) : les logs sont partagés pour le support."""
+
+    # Écarte les valeurs vides ou trop courtes, qui masqueraient des mots ordinaires (une vraie clé est bien plus longue)
+    _MIN_SECRET_LENGTH = 8
+
+    def __init__(self, secrets: list[str] | None = None) -> None:
+        super().__init__()
+        # Les plus longs d'abord : un secret qui en contient un autre est masqué en entier
+        self._secrets = tuple(sorted({s for s in (secrets or []) if s and len(s) >= self._MIN_SECRET_LENGTH}, key=len, reverse=True))
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True  # Message mal formé : laissé au handler, qui signale l'erreur de formatage
+        redacted = maskSecrets(message, self._secrets)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        if record.exc_info:
+            # Le texte de l'exception n'est produit qu'au formatage, après les filtres : il est généré ici pour être masqué
+            if not record.exc_text:
+                record.exc_text = logging.Formatter().formatException(record.exc_info)
+            record.exc_text = maskSecrets(record.exc_text, self._secrets)
+        if record.stack_info:
+            record.stack_info = maskSecrets(record.stack_info, self._secrets)
         return True
 
 
@@ -157,13 +219,17 @@ class jeedom_utils:
         return LEVELS.get(level, logging.CRITICAL)
 
     @staticmethod
-    def set_log_level(level="error"):
+    def set_log_level(level="error", secrets: list[str] | None = None):
         FORMAT = "[%(asctime)-15s][%(levelname)s] : %(message)s"
         logging.basicConfig(
             level=jeedom_utils.convert_log_level(level),
             format=FORMAT,
             datefmt="%Y-%m-%d %H:%M:%S",
         )
+        # Installé avec le logger, avant toute ligne de log, toujours actif ; secrets : masqués par valeur (clé API)
+        secretFilter = SecretMaskFilter(secrets)
+        for logHandler in logging.root.handlers:
+            logHandler.addFilter(secretFilter)
 
     @staticmethod
     def stripped(input_str):
@@ -201,8 +267,11 @@ class jeedom_utils:
     def write_pid(path):
         pid = str(os.getpid())
         logging.debug("[DAEMON][UTILS] Writing PID %s to %s", pid, path)
-        with open(path, "w") as f:
+        # En une fois : Jeedom ne lit jamais un fichier incomplet
+        temporary = f"{path}.{pid}"
+        with open(temporary, "w") as f:
             f.write("%s\n" % pid)
+        os.replace(temporary, path)
 
     @staticmethod
     def remove_accents(input_str):
@@ -220,35 +289,44 @@ JEEDOM_SOCKET_MESSAGE = Queue()
 
 
 class jeedom_socket_handler(StreamRequestHandler):
-    def handle(self):
-        global JEEDOM_SOCKET_MESSAGE
-        logging.debug(
-            "[DAEMON][HANDLER] Client connected to [%s:%d]",
-            self.client_address[0],
-            self.client_address[1],
-        )
-        lg = self.rfile.readline()
-        JEEDOM_SOCKET_MESSAGE.put(lg)
+    """ Lit un message JSON (une ligne) et le dépose dans JEEDOM_SOCKET_MESSAGE ; la clé API est vérifiée par le démon
+    (Loops.eventsFromJeedom). Seul un objet JSON est accepté : un autre message est ignoré, sans arrêter le traitement. """
 
+    # Délai de lecture d'un message (secondes) : les connexions sont lues une à une, une connexion muette retarde les suivantes
+    timeout = 5
+
+    def handle(self):
+        logging.debug("[DAEMON][HANDLER] Client connected to [%s:%d]", self.client_address[0], self.client_address[1])
         try:
-            lgdecode = json.loads(lg.strip())
-            if lgdecode and lgdecode["apikey"]:
-                lgdecode["apikey"] = "***"
-            logging.debug(
-                "[DAEMON][HANDLER] Message read from socket :: %s",
-                str(json.dumps(lgdecode).encode("utf-8")),
-            )
+            lg = self.rfile.readline()
+        except OSError as error:
+            logging.warning("[DAEMON][HANDLER] No message received from [%s:%d], connection closed :: %s",
+                            self.client_address[0], self.client_address[1], error)
+            return
+        try:
+            msg = json.loads(lg.strip())
+            # La clé API et les identifiants NUT sont masqués par SecretMaskFilter
+            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", str(json.dumps(msg).encode("utf-8")))
         except Exception as error:
             logging.error("[DAEMON][HANDLER] JSON Exception :: %s", error)
-            logging.debug(
-                "[DAEMON][HANDLER] Message read from socket :: %s", str(lg.strip())
-            )
+            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", str(lg.strip()))
+            return
+        if not isinstance(msg, dict):
+            logging.error("[DAEMON][HANDLER] Message ignored: JSON object expected")
+            return
+        JEEDOM_SOCKET_MESSAGE.put(lg)
+        logging.debug("[DAEMON][HANDLER] Client disconnected from [%s:%d]", self.client_address[0], self.client_address[1])
 
-        logging.debug(
-            "[DAEMON][HANDLER] Client disconnected from [%s:%d]",
-            self.client_address[0],
-            self.client_address[1],
-        )
+
+class jeedom_socket_server(TCPServer):
+    """ Connexions lues une à une, dans leur ordre d'arrivée : les ordres envoyés coup sur coup par Jeedom sont déposés
+    dans JEEDOM_SOCKET_MESSAGE dans l'ordre d'envoi """
+    allow_reuse_address = True
+    request_queue_size = 64  # connexions en attente de lecture (rafale d'ordres)
+
+    def handle_error(self, request, client_address):
+        """ Erreur imprévue sur une connexion (fermée ensuite par socketserver) : écrite dans le log du démon, le serveur continue """
+        logging.error("[DAEMON][SOCKET] Connection error from [%s:%d] :: %s", client_address[0], client_address[1], traceback.format_exc())
 
 
 class jeedom_socket:
@@ -256,15 +334,13 @@ class jeedom_socket:
     def __init__(self, address="localhost", port=55000):
         self.address = address
         self.port = port
-        socketserver.TCPServer.allow_reuse_address = True
+        self.netAdapter = None
 
     def open(self):
-        self.netAdapter = TCPServer((self.address, self.port), jeedom_socket_handler)
-        if self.netAdapter:
-            logging.info("[DAEMON][SOCKET] Socket interface started")
-            Thread(target=self.loopNetServer, daemon=True).start()
-        else:
-            logging.error("[DAEMON][SOCKET] Cannot start socket interface")
+        """ Ouvre le port d'écoute (OSError si le port est déjà pris), puis lit les connexions dans un thread """
+        self.netAdapter = jeedom_socket_server((self.address, self.port), jeedom_socket_handler)
+        logging.info("[DAEMON][SOCKET] Socket interface started")
+        Thread(target=self.loopNetServer, daemon=True).start()
 
     def loopNetServer(self):
         logging.info("[DAEMON][SOCKET] LoopNetServer Thread started")
@@ -273,8 +349,10 @@ class jeedom_socket:
         logging.info("[DAEMON][SOCKET] LoopNetServer Thread stopped")
 
     def close(self):
-        self.netAdapter.shutdown()
-
+        """ Arrête la lecture des connexions et ferme le port d'écoute """
+        if self.netAdapter is not None:
+            self.netAdapter.shutdown()
+            self.netAdapter.server_close()
 
 # ------------------------------------------------------------------------------
 # END

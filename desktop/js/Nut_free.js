@@ -64,7 +64,7 @@ function addCmdToTable(_cmd) {
       </div>
     </td>
     <td>
-      ${nutKey ? `<span class="label label-default" style="font-size:0.9em;display:inline-block;">${jeedom.escapeHtml ? jeedom.escapeHtml(nutKey) : nutKey}</span>` : ''}
+      ${nutKey ? '<span class="label label-default nutKey" style="font-size:0.9em;display:inline-block;"></span>' : ''}
     </td>
     <td>
       ${canBeHistorized ? '<input class="cmdAttr form-control input-sm" data-l1key="unite" placeholder="{{Unité}}" style="width:80px;">' : ''}
@@ -84,6 +84,11 @@ function addCmdToTable(_cmd) {
     innerHTML: rowHtml
   })
   row.setAttribute('data-cmd_id', init(_cmd.id))
+  // Nom de la variable ou commande NUT (fourni par le serveur NUT) : écrit comme texte, jamais interprété comme du HTML
+  const nutKeyLabel = row.querySelector('.nutKey')
+  if (nutKeyLabel) {
+    nutKeyLabel.textContent = nutKey
+  }
 
   const tbody = document.querySelector('#table_cmd tbody')
   if (!tbody) return
@@ -92,20 +97,6 @@ function addCmdToTable(_cmd) {
   row.setJeeValues(_cmd, '.cmdAttr')
   jeedom.cmd.changeType(row, init(_cmd.subType))
 }
-
-/**
- * Toggle affichage mot de passe (pattern SSH-Manager)
- */
-document.addEventListener('click', function(event) {
-  const toggleBtn = event.target.closest('a.bt_togglePass')
-  if (!toggleBtn) return
-  event.stopPropagation()
-  const input = toggleBtn.closest('.input-group').querySelector('input')
-  const icon = toggleBtn.querySelector('.fas')
-  input.type = input.type === 'password' ? 'text' : 'password'
-  icon.classList.toggle('fa-eye')
-  icon.classList.toggle('fa-eye-slash')
-})
 
 /**
  * Affichage conditionnel des sections NUT/SSH et UPS manuel
@@ -122,6 +113,8 @@ function updateConnexionModeDisplay(value) {
 function updateUpsManualDisplay(value) {
   const manualEl = document.querySelector('.nut-ups-manual')
   if (manualEl) manualEl.style.display = (value === 'manual') ? '' : 'none'
+  const autoEl = document.querySelector('.nut-ups-auto')
+  if (autoEl) autoEl.style.display = (value === 'manual') ? 'none' : ''
 }
 
 /**
@@ -131,6 +124,10 @@ function updateUpsManualDisplay(value) {
  */
 function printEqLogic(_eqLogic) {
   if (!_eqLogic) return
+
+  // Onduleur détecté (enregistré par le relevé SSH ou le démon), « - » s'il n'est pas connu
+  const usedUps = document.querySelector('#nutUsedUps')
+  if (usedUps) usedUps.textContent = _eqLogic.configuration?.upsDetected || '-'
 
   // Mode protocole — lire depuis le DOM (déjà rempli par Jeedom), forcer le défaut si vide
   const selConnexionMode = document.querySelector('#selConnexionMode')
@@ -319,34 +316,43 @@ function toggleSSHButtons(eventOrValue) {
 window.addCmdToTable = addCmdToTable
 window.printEqLogic  = printEqLogic
 
-// Event delegation (un seul listener sur document.body, guard anti-doublon SPA)
-if (!window._nutFreeClickAttached) {
-  window._nutFreeClickAttached = true
-  document.body.addEventListener('click', (event) => {
-    const openTarget = event.target.closest('.pluginAction[data-action=openLocation]')
-    if (openTarget) {
-      const location = openTarget.getAttribute('data-location')
-      if (location) window.open(location, '_blank', null)
-    }
+// Délégation des clics sur document.body : fonction nommée, retirée puis reposée à chaque exécution du script, et
+// retirée par le Core au changement de page (registerEvent)
+document.body.unRegisterEvent('click', 'nutFreePageClick').registerEvent('click', function nutFreePageClick(event) {
+  // Affichage du mot de passe (bouton œil)
+  const toggleBtn = event.target.closest('a.bt_togglePass')
+  if (toggleBtn) {
+    const input = toggleBtn.closest('.input-group').querySelector('input')
+    const icon = toggleBtn.querySelector('.fas')
+    input.type = input.type === 'password' ? 'text' : 'password'
+    icon.classList.toggle('fa-eye')
+    icon.classList.toggle('fa-eye-slash')
+    return
+  }
 
-    if (event.target.closest('[data-action="createCommunityPost"]')) {
-      jeedom.plugin.createCommunityPost({
-        type: eqType,
-        error: function (error) {
-          jeedomUtils.showAlert({ message: error.message, level: 'danger' })
-        },
-        success: function (data) {
-          const link = document.createElement('a')
-          link.href = data.url
-          link.target = '_blank'
-          link.style.display = 'none'
-          document.body.appendChild(link)
-          link.click()
-          document.body.removeChild(link)
-        }
-      })
-    }
-  })
-}
+  const openTarget = event.target.closest('.pluginAction[data-action=openLocation]')
+  if (openTarget) {
+    const location = openTarget.getAttribute('data-location')
+    if (location) window.open(location, '_blank', null)
+  }
+
+  if (event.target.closest('[data-action="createCommunityPost"]')) {
+    jeedom.plugin.createCommunityPost({
+      type: eqType,
+      error: function (error) {
+        jeedomUtils.showAlert({ message: error.message, level: 'danger' })
+      },
+      success: function (data) {
+        const link = document.createElement('a')
+        link.href = data.url
+        link.target = '_blank'
+        link.style.display = 'none'
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+      }
+    })
+  }
+})
 
 })()
