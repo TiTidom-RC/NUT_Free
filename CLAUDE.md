@@ -2,7 +2,7 @@
 
 ## Workflow Git
 
-- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni ouvrir de PR soi-même. En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
+- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni fusionner soi-même. Une PR se crée (`gh pr create`) seulement à la demande de l'utilisateur, qui la relit et la fusionne : titre `vX.Y.Z` pour un plugin, description courte en français, sans mention d'IA ni donnée privée (nom de machine, adresse). En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
 
 ## Compatibilité PHP
 
@@ -24,7 +24,7 @@
 
 - PHP : PHPUnit 13 (installé globalement dans la Debian WSL), depuis la racine du dépôt : `wsl -d Debian -- bash tests/run.sh`. Les tests chargent la **vraie classe de SSH Manager** depuis le dépôt voisin `../SSH-Manager` (ou `SSHMANAGER_DIR`), avec son faux Core (`tests/Support/JeedomCore.php`), complété par `tests/Support/NutFreeCore.php`. Les tests d'intégration du mode SSH visent la cible WSL `ssh-test` et sont sautés si elle ne répond pas ; ceux du démon (`DaemonLifecycleTest`) lancent le vrai démon avec un faux Jeedom, par le venv `~/venvs/nut_free` (ou `NUTFREE_PYTHON`).
 - Widget : `wsl -d Debian -- node tests/js/check_widget_status.js` (icône de statut de l'onduleur, vrai code des templates dashboard et mobile).
-- Masquage des secrets : cas communs au PHP et au démon dans `resources/nutfreed/tests/mask_secrets_cases.json` (un nouveau cas s'ajoute là, pour les deux).
+- Masquage des secrets : cas communs au PHP et au démon dans `resources/nutfreed/tests/mask_secrets_cases.json` (un nouveau cas s'ajoute là, pour les deux). Règle commune à plusieurs plugins, avec ses cas (`mask_secrets_common.json`) : une évolution se fait partout (`../Documentation/_docs/secret-masking-plan.md`).
 - Démon Python, dans WSL, depuis `resources/nutfreed` : `wsl -d Debian -- '$HOME/venvs/nut_free/bin/python' -m unittest discover -s tests -t .` (guillemets simples : `$HOME` est remplacé par bash, pas par PowerShell). Ajouter ou adapter les tests de `resources/nutfreed/tests/` avec chaque correctif du démon.
 
 ## Secrets dans les logs
