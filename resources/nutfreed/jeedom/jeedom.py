@@ -323,11 +323,12 @@ class jeedom_socket_handler(StreamRequestHandler):
             return
         try:
             msg = json.loads(lg.strip())
-            # La clé API et les identifiants NUT sont masqués par SecretMaskFilter
-            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", str(json.dumps(msg).encode("utf-8")))
+            # La clé API et les identifiants NUT sont masqués par SecretMaskFilter. Écrit en texte, pas en octets : leur affichage (b'…') double les \, et la fin d'un
+            # mot de passe contenant un guillemet ne serait plus masquée
+            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", json.dumps(msg))
         except Exception as error:
             logging.error("[DAEMON][HANDLER] JSON Exception :: %s", error)
-            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", str(lg.strip()))
+            logging.debug("[DAEMON][HANDLER] Message read from socket :: %s", lg.strip().decode("utf-8", "replace"))
             return
         if not isinstance(msg, dict):
             logging.error("[DAEMON][HANDLER] Message ignored: JSON object expected")

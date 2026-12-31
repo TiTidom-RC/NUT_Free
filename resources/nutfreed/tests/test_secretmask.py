@@ -2,14 +2,16 @@
 identifiant NUT, identifiants d'URL. Mêmes règles que Nut_free::maskSecrets côté PHP.
 Lancement depuis resources/nutfreed :  python -m unittest discover -s tests -t . """
 
+import io
 import json
 import logging
 import os
+import socket
 import sys
 import time
 import unittest
 
-from jeedom.jeedom import SECRET_MASK, SecretMaskFilter, jeedom_utils, maskSecrets
+from jeedom.jeedom import JEEDOM_SOCKET_MESSAGE, SECRET_MASK, SecretMaskFilter, jeedom_socket, jeedom_utils, maskSecrets
 
 API_KEY = 'AbCdEf0123456789'
 TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +94,32 @@ class SecretMaskFilterTest(unittest.TestCase):
             record = self.record('Callback error', excInfo=sys.exc_info())
         SecretMaskFilter().filter(record)
         self.assertNotIn(API_KEY, logging.Formatter().format(record))
+
+    def testSocketMessageIsMasked(self):
+        """ Message reçu de Jeedom, valide ou coupé, écrit en debug : mot de passe masqué en entier, guillemet et barre oblique compris """
+        root = logging.getLogger()
+        handler = logging.StreamHandler(io.StringIO())
+        handler.addFilter(SecretMaskFilter())
+        root.addHandler(handler)
+        self.addCleanup(root.removeHandler, handler)
+        self.addCleanup(root.setLevel, root.level)
+        root.setLevel(logging.DEBUG)
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        server = jeedom_socket(address='127.0.0.1', port=port)
+        server.open()
+        self.addCleanup(server.close)
+        message = json.dumps({'end': 'x', 'mqtt_password': 'zq1 "zq2" \\zq3'})
+        for text in (message, message[:-3]):
+            with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
+                client.sendall(text.encode() + b'\n')
+                client.recv(1)  # Connexion fermée par le démon : message lu
+        while not JEEDOM_SOCKET_MESSAGE.empty():
+            JEEDOM_SOCKET_MESSAGE.get_nowait()
+        output = handler.stream.getvalue()
+        self.assertEqual(output.count('"mqtt_password": "sEcReT'), 2, output)
+        self.assertNotIn('zq', output)
 
     def testFilterLeavesOtherMessagesUnchanged(self):
         record = self.record('Heartbeat = %s', (1,))
