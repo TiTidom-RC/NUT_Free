@@ -6,11 +6,19 @@ import json
 import logging
 import os
 import sys
+import time
 import unittest
 
 from jeedom.jeedom import SECRET_MASK, SecretMaskFilter, jeedom_utils, maskSecrets
 
 API_KEY = 'AbCdEf0123456789'
+TESTS = os.path.dirname(os.path.abspath(__file__))
+REFERENCE_CASES = os.path.join(TESTS, '..', '..', '..', '..', 'mcpIA', 'resources', 'mcpiad', 'tests', 'mask_secrets_cases.json')
+
+
+def loadCommonCases() -> list[dict]:
+    with open(os.path.join(TESTS, 'mask_secrets_common.json'), encoding='utf-8') as file:
+        return json.load(file)
 
 
 class SharedCasesTest(unittest.TestCase):
@@ -24,11 +32,32 @@ class SharedCasesTest(unittest.TestCase):
         for text in cases['unchanged']:
             self.assertEqual(maskSecrets(text), text)
 
+    def testCommonCases(self):
+        """ Règle de masquage commune aux plugins : mêmes cas partout ; un texte déjà masqué ne change plus """
+        for case in loadCommonCases():
+            with self.subTest(case['label']):
+                self.assertEqual(maskSecrets(case['input']), case['expected'])
+                self.assertEqual(maskSecrets(case['expected']), case['expected'])
+
+    @unittest.skipUnless(os.path.isfile(REFERENCE_CASES), 'dépôt mcpIA absent')
+    def testCommonCasesAreUpToDate(self):
+        """ Copie des cas à jour, quand le dépôt de référence (mcpIA) est à côté de celui-ci """
+        with open(REFERENCE_CASES, encoding='utf-8') as file:
+            self.assertEqual(loadCommonCases(), json.load(file))
+
+    def testLongTextStaysFast(self):
+        """ Chaque ligne de log du démon passe par le masquage : jamais de temps quadratique """
+        for text in ('password="' + 'ab ' * 60000, 'pwd=x' + '\\' * 200000 + 'z', 'http://' + 'a.' * 100000):
+            with self.subTest(text[:10]):
+                started = time.perf_counter()
+                maskSecrets(text)
+                self.assertLess(time.perf_counter() - started, 5.0)
+
 
 class MaskSecretsTest(unittest.TestCase):
     def testDaemonCommandLine(self):
         line = "nutfreed.py --callback 'http://127.0.0.1:80/plugins/Nut_free/core/php/jeeNut_free.php' --apikey '" + API_KEY + "' --loglevel 'debug'"
-        self.assertEqual(maskSecrets(line), line.replace("'" + API_KEY + "'", SECRET_MASK))
+        self.assertEqual(maskSecrets(line), line.replace(API_KEY, SECRET_MASK))
 
     def testDevicePayload(self):
         payload = '{"action": "add_device", "device": {"host": "192.168.0.20", "nutUsername": "nutuser", "nutPassword": "motdepasse"}, "apikey": "' + API_KEY + '"}'
